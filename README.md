@@ -1,6 +1,12 @@
 # memory-pr
 
 Review agent memory as pull requests and require evidence before accepting changes.
+
+[![PyPI version](https://img.shields.io/pypi/v/mempr)](https://pypi.org/project/mempr/)
+[![PyPI downloads per month](https://img.shields.io/pypi/dm/mempr)](https://pypi.org/project/mempr/)
+
+Install from PyPI with `pip install mempr`. Since its first release on 5 Dec 2026, [`mempr` on PyPI](https://pypi.org/project/mempr/) has 463 downloads excluding mirrors (1,720 including mirrors).
+
 [Try the merge challenge](https://memory-pr.vercel.app/#walkthrough) ·
 [Judge guide](JUDGES.md) · [Proof and limits](PROOF.md)
 
