@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from mempr import playground_pr  # noqa: E402
+from mempr import playground_pr, review_log  # noqa: E402
 from mempr.playground import BadDraft  # noqa: E402
 from mempr.rules import load_rules  # noqa: E402
 from mempr.web import Endpoint, HttpError  # noqa: E402
@@ -44,8 +44,18 @@ class handler(Endpoint):  # noqa: N801 (the name Vercel looks for)
 
     def post(self, body):
         try:
-            return playground_pr.open_request(body, ROOT / "memory", rules(), os.environ)
+            result = playground_pr.open_request(body, ROOT / "memory", rules(), os.environ)
         except BadDraft as error:
             raise HttpError(422, str(error)) from error
         except playground_pr.Refused as error:
             raise HttpError(error.status, error.message) from error
+        # Optional Neon audit log; does nothing unless NEON_DATABASE_URL or DATABASE_URL is set.
+        expected = result.get("expected") if isinstance(result, dict) else None
+        if isinstance(expected, dict):
+            review_log.log_review(
+                "/api/pull-requests",
+                "playground_pr",
+                expected,
+                {"id": result.get("id"), "branch": result.get("branch")},
+            )
+        return result

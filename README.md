@@ -216,9 +216,36 @@ Built by [Himanshu Kumar](https://devpost.com/himanshu748) for the [Relate by Ne
 - [Use it from an agent](docs/agents.md): `mempr setup`, the MCP tools, the skill and the composite Action for your own repo, plus the judge's scorecard map
 - [Benchmarks](docs/benchmarks.md) · [Evidence log](docs/EVIDENCE.md) · [Video script](docs/VIDEO.md)
 
+## Optional: Neon Postgres review audit log
+
+The hosted backend is stateless by default. It can optionally keep an audit log of hosted
+review verdicts in [Neon](https://neon.com) Postgres. The memory itself stays Markdown in
+git either way; Neon only records what the hosted review endpoints decided.
+
+- **Off by default.** Nothing is stored unless `NEON_DATABASE_URL` (preferred) or
+  `DATABASE_URL` is set in the deployment's environment. Without one, no database call is
+  made and every endpoint answers as before.
+- **Setup.** Create a Neon project, copy its connection string into the Vercel project's
+  environment variables as `NEON_DATABASE_URL`, and redeploy. The backend creates the
+  `review_logs` table on first use; [`sql/review_logs.sql`](sql/review_logs.sql) has the same
+  schema if you prefer to create it yourself. It talks to Neon over Neon's HTTP SQL
+  endpoint with the Python standard library, so no database driver is added.
+- **What is logged.** After a successful `POST /api/review`, `GET /api/learn` or
+  `POST /api/pull-requests`, one row with the endpoint, event type, verdict
+  (`passed`/`blocked`), blocked and warning counts, the blocking rule ids, the time, and
+  small metadata (how many earlier drafts were merged, the scanned `owner/repo`, or the
+  playground pull request id). It does not store the draft, the request body, IP addresses
+  or the connection string.
+- **Best effort.** If Neon is slow or unreachable, the error is ignored and the review
+  response is unchanged.
+- **Reading the log.** `GET /api/reviews?limit=20` (1 to 100) returns the newest rows when
+  Neon is configured, `{"configured": false, "reviews": []}` when it is not, and
+  `configured: true` with an error message if the log cannot be read. The log is public to
+  anyone who calls that endpoint.
+
 ## Disclosures
 
 - Built entirely during the contest (started Nov 20, 2026); no code reused from earlier projects.
 - Built with AI assistance (Devin and OpenAI Codex). Separate Devin build sessions contributed the [MCP server](https://github.com/himanshu748/memory-pr/pull/4) and the [browser graph view](https://github.com/himanshu748/memory-pr/pull/5). The evidence includes recorded Devin and Codex agent runs. Third-party libraries and tools include Relate (`relate-db`, `@relate/relate-wasm`), PyYAML, the MCP Python SDK, Cytoscape.js, the Geist and Geist Mono fonts, pytest and ruff.
-- The sample project is fictional. The scripted demo agents run without a model. The real-repository scan reads public files on request and stores nothing. The backend sets no cookies, has no accounts and keeps no state between requests.
+- The sample project is fictional. The scripted demo agents run without a model. The real-repository scan reads public files on request and stores nothing. The backend sets no cookies, has no accounts and keeps no state between requests, unless the optional Neon review audit log described above is configured.
 - License: [MIT](LICENSE).
