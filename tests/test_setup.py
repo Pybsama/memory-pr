@@ -3,7 +3,7 @@ import json
 import shlex
 
 from mempr import cli
-from mempr.setup import recall_for_edit, setup
+from mempr.setup import plan, preview, recall_for_edit, setup
 
 CMD = ["mempr"]
 
@@ -80,3 +80,78 @@ def test_rerun_with_a_windows_executable_keeps_one_hook(tmp_path):
     hooks = json.loads((tmp_path / ".claude" / "settings.json").read_text())["hooks"]
     assert len(hooks["PreToolUse"]) == 1
     assert shlex.split(hooks["PreToolUse"][0]["hooks"][0]["command"])[0] == exe[0]
+
+
+def _snapshot(root):
+    """Every file's bytes and every directory under root, to show a preview changed nothing."""
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
+        for path in sorted(root.rglob("*"))
+    }
+
+
+def test_dry_run_on_a_clean_checkout_lists_creates_and_writes_nothing(tmp_path, capsys):
+    before = _snapshot(tmp_path)
+    assert cli.main(["--repo", str(tmp_path), "setup", "--dry-run"]) == 0
+    assert _snapshot(tmp_path) == before
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:4] == [
+        "create: .mcp.json",
+        "create: .claude/settings.json",
+        "create: .claude/skills/memory-pr/SKILL.md",
+        "create: .cursor/mcp.json",
+    ]
+    assert lines[4].startswith("Codex: run `codex mcp add memory -- ")
+    assert len(lines) == 5
+
+
+def test_dry_run_after_setup_reports_unchanged(tmp_path):
+    setup(tmp_path, "memory", ["claude", "cursor"], CMD)
+    before = _snapshot(tmp_path)
+    lines = preview(tmp_path, "memory", ["claude", "cursor"], CMD)
+    assert _snapshot(tmp_path) == before
+    assert lines == [
+        "unchanged: .mcp.json",
+        "unchanged: .claude/settings.json",
+        "unchanged: .claude/skills/memory-pr/SKILL.md",
+        "unchanged: .cursor/mcp.json",
+    ]
+
+
+def test_dry_run_reports_an_update_without_printing_existing_values(tmp_path):
+    secret = "token-that-must-not-print"
+    servers = {"other": {"command": "x", "env": {"KEY": secret}}}
+    (tmp_path / ".cursor").mkdir()
+    (tmp_path / ".cursor" / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
+    before = _snapshot(tmp_path)
+    lines = preview(tmp_path, "memory", ["cursor"], CMD)
+    assert _snapshot(tmp_path) == before
+    assert lines == ["update: .cursor/mcp.json"]
+    assert secret not in "\n".join(lines)
+
+
+def test_dry_run_for_codex_only_lists_the_instruction(tmp_path):
+    lines = preview(tmp_path, "memory", ["codex"], CMD)
+    assert len(lines) == 1
+    assert lines[0].startswith("Codex: run `codex mcp add memory -- ")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_dry_run_matches_what_setup_then_writes(tmp_path):
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}}))
+    writes, _ = plan(tmp_path, "memory", ["claude"], CMD)
+    setup(tmp_path, "memory", ["claude"], CMD)
+    for write in writes:
+        assert write.path.read_text("utf-8") == write.text
+
+
+def test_malformed_json_stops_setup_and_preview_without_writing(tmp_path, capsys):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text('{"hooks": {"secret": "abc",}\n')
+    before = _snapshot(tmp_path)
+    for args in (["setup", "--dry-run"], ["setup", "--agent", "claude"]):
+        assert cli.main(["--repo", str(tmp_path), *args]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "mempr setup: .claude/settings.json: not valid JSON (line 1)\n"
+        assert _snapshot(tmp_path) == before  # .mcp.json, planned first, is not written either
