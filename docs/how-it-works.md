@@ -89,6 +89,11 @@ or `warn`), a message template, and a Cypher query whose rows are the findings. 
 check reads that file from the base branch, so a pull request cannot change the rules
 it is reviewed with.
 
+A rule in `memory-rules.yaml` whose id matches a default rule replaces that default, which
+is how a project changes a shipped rule. Within one file every id must be unique: two
+entries with the same id are a configuration error, so the check exits 2 and names both
+entries by position instead of quietly keeping the last one.
+
 | Rule | Blocks | Finds |
 | --- | --- | --- |
 | `contradiction` | yes | two current facts giving one entity different values for one predicate |
