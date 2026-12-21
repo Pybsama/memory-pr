@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+
 import pytest
 
 from mempr import memory
@@ -221,3 +226,71 @@ def test_rules_are_read_from_the_base_branch(repo, capsys):
     code = main(["--repo", str(repo.path), "check", "--base", "main", "--head", "agent/sneaky"])
     assert code == 1
     assert "Contradicts a fact already in memory" in capsys.readouterr().out
+
+
+def test_explain_known_fact_matches_helper_and_respects_vault(repo, tmp_path, capsys):
+    fact_id = "payments-api--database--postgres-15"
+    custom = repo.path / "alt-memory"
+    repo.vault.rename(custom)
+    before = repo.git("status", "--porcelain")
+
+    assert main(["--repo", str(repo.path), "--vault", "alt-memory", "explain", fact_id]) == 0
+    text = capsys.readouterr()
+    assert text.err == ""
+    assert "status:        active (returned by recall: yes)" in text.out
+    assert "docs/payments-api.md" in text.out
+    assert "payments-api--migration-tool--pg-migrate (active)" in text.out
+
+    cmd = [sys.executable, "-m", "mempr.cli", "--repo", str(repo.path), "--vault", "alt-memory"]
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    proc = subprocess.run(
+        [*cmd, "explain", fact_id, "--json"], capture_output=True, text=True, env=env, check=False
+    )
+    assert proc.returncode == 0 and proc.stderr == ""
+    assert json.loads(proc.stdout) == {
+        "fact": fact_id,
+        "known": True,
+        "detail": memory.explain_fact(custom, fact_id),
+    }
+    assert repo.git("status", "--porcelain") == before
+
+
+def test_explain_retracted_and_superseded_facts_match_helper(repo, capsys):
+    db, tool = "payments-api--database--postgres-15", "payments-api--migration-tool--pg-migrate"
+    replacement = repo.add("payments-api", "database", "postgres-17", supersedes=[db])
+    memory.retract(repo.vault, tool)
+
+    assert main(["--repo", str(repo.path), "explain", tool]) == 0
+    out = capsys.readouterr()
+    assert out.err == ""
+    assert "status:        retracted (returned by recall: no)" in out.out
+    assert f"derived_from:  {db} (active)" in out.out
+
+    for fid in (tool, db):
+        assert main(["--repo", str(repo.path), "explain", fid, "--json"]) == 0
+        captured = capsys.readouterr()
+        assert captured.err == ""
+        assert json.loads(captured.out) == {
+            "fact": fid,
+            "known": True,
+            "detail": memory.explain_fact(repo.vault, fid),
+        }
+    assert memory.explain_fact(repo.vault, db)["superseded_by"] == [
+        {"fact": replacement, "status": "active"}
+    ]
+
+
+def test_explain_missing_fact_and_missing_vault_keep_diagnostics_off_stdout(repo, capsys):
+    assert main(["--repo", str(repo.path), "explain", "no-such-fact"]) == 1
+    text = capsys.readouterr()
+    assert text.out == "" and "no-such-fact" in text.err
+
+    assert main(["--repo", str(repo.path), "explain", "no-such-fact", "--json"]) == 1
+    raw_json = capsys.readouterr()
+    assert raw_json.err == ""
+    assert json.loads(raw_json.out) == {"fact": "no-such-fact", "known": False, "detail": None}
+
+    for extra in ([], ["--json"]):
+        assert main(["--repo", str(repo.path), "--vault", "missing", "explain", "x", *extra]) == 2
+        bad = capsys.readouterr()
+        assert bad.out == "" and "no memory folder" in bad.err

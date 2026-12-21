@@ -99,6 +99,50 @@ def cmd_recall(args: argparse.Namespace) -> int:
     return 0
 
 
+def _explain_links(items: list[dict]) -> str:
+    if not items:
+        return "none"
+    return ", ".join(f"{item['fact']} ({item['status'] or 'missing'})" for item in items)
+
+
+def _explain_text(fact: str, detail: dict) -> str:
+    entities = ", ".join(detail["entities"]) or "(no entity)"
+    status = detail["status"] or "missing"
+    recalled = "yes" if detail["returned_by_recall"] else "no"
+    sources = ", ".join(detail["source_urls"] or detail["sources"]) or "none"
+    agents = ", ".join(detail["agents"]) or "unknown"
+    return "\n".join(
+        [
+            fact,
+            f"  claim:         {entities} {detail['predicate']} = {detail['value']}",
+            f"  status:        {status} (returned by recall: {recalled})",
+            f"  sources:       {sources}",
+            f"  agents:        {agents}",
+            f"  derived_from:  {_explain_links(detail['derived_from'])}",
+            f"  used_by:       {_explain_links(detail['used_by'])}",
+            f"  supersedes:    {_explain_links(detail['supersedes'])}",
+            f"  superseded_by: {_explain_links(detail['superseded_by'])}",
+        ]
+    )
+
+
+def cmd_explain(args: argparse.Namespace) -> int:
+    vault = _vault(args)
+    if not vault.is_dir():
+        sys.stderr.write(f"mempr explain: no memory folder at {vault}\n")
+        return 2
+    detail = memory.explain_fact(vault, args.fact)
+    if args.as_json:
+        payload = {"fact": args.fact, "known": detail is not None, "detail": detail}
+        print(json.dumps(payload, indent=2, default=str, ensure_ascii=False))
+        return 0 if detail is not None else 1
+    if detail is None:
+        sys.stderr.write(f"mempr explain: unknown fact {args.fact!r}\n")
+        return 1
+    print(_explain_text(args.fact, detail))
+    return 0
+
+
 def cmd_add(args: argparse.Namespace) -> int:
     name = memory.add_fact(
         _vault(args),
@@ -273,6 +317,13 @@ def build_parser() -> argparse.ArgumentParser:
     recall.add_argument("entity")
     recall.add_argument("--json", dest="as_json", action="store_true")
     recall.set_defaults(func=cmd_recall)
+
+    explain = sub.add_parser(
+        "explain", help="show a fact's status, sources, and direct dependencies"
+    )
+    explain.add_argument("fact", metavar="FACT_ID")
+    explain.add_argument("--json", dest="as_json", action="store_true")
+    explain.set_defaults(func=cmd_explain)
 
     add = sub.add_parser("add-fact", help="write a fact into the working tree")
     add.add_argument("--entity", required=True)
