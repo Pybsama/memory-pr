@@ -13,6 +13,20 @@ Install the published CLI with `pip install mempr`. For changes under developmen
 [Try the merge challenge](https://memory-pr.vercel.app/#walkthrough) ·
 [Judge guide](JUDGES.md) · [Proof and limits](PROOF.md)
 
+## Self-host the memory explorer
+
+From this checkout, run `python -m pip install .` in a virtual environment and
+start `mempr serve`. With Docker, use `docker compose up --build`.
+Open [localhost:8619](http://127.0.0.1:8619) to explore the committed graph,
+follow evidence and preview a fact without changing your files.
+
+```sh
+mempr --repo /path/to/your/checkout --vault memory serve --ref HEAD
+```
+
+For a single trusted operator on loopback. [Setup, API and verification](docs/self-hosting.md) ·
+[Self-hosting roadmap](https://github.com/himanshu748/memory-pr/issues/170)
+
 ## Try it in 60 seconds
 
 No account, API key, model or Docker. Pick one path:

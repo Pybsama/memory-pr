@@ -208,6 +208,12 @@ def cmd_hook(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    from .serve import run
+
+    return run(args)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mempr", description="Pull requests for agent memory, checked with Relate."
@@ -216,6 +222,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--repo", default=".", help="git repository (default: current directory)")
     parser.add_argument("--vault", default="memory", help="vault folder inside the repository")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    serve = sub.add_parser("serve", help="browse and review a committed local vault")
+    serve.add_argument("--ref", default="HEAD", help="local Git revision to snapshot")
+    serve.add_argument("--port", type=int, default=8619, help="listen port, 0 to auto-select")
+    serve.add_argument(
+        "--host",
+        default="127.0.0.1",
+        choices=["127.0.0.1", "0.0.0.0"],
+        help="use 0.0.0.0 only inside a network-isolated container",
+    )
+    serve.set_defaults(func=cmd_serve)
 
     check = sub.add_parser("check", help="review merging one revision into another")
     check.add_argument("--base", default="origin/main", help="branch the change merges into")

@@ -1,0 +1,43 @@
+name: Self-hosting
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the wheel and browser driver
+        run: |
+          python -m pip wheel --no-deps -w dist .
+          python -m pip install dist/mempr-*.whl playwright
+          python -m playwright install chromium
+      - name: Review a separate checkout through the installed wheel
+        run: python tests/selfhost_smoke.py --browser
+      - name: Build and run the same contract through Compose
+        run: |
+          docker compose config --quiet
+          docker compose build
+          python tests/selfhost_smoke.py --compose --browser
+      - name: Confirm the image starts without outbound networking
+        run: |
+          docker run -d --name memory-offline --network none --read-only \
+            --tmpfs /tmp:size=256m,mode=1777 -v "$PWD:/repo:ro" memory-pr:local
+          trap 'docker rm -f memory-offline' EXIT
+          for try in {1..30}; do
+            if docker exec memory-offline python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8619/api/health', timeout=3).close()" 2>/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs memory-offline
+          exit 1

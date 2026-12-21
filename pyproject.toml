@@ -26,7 +26,7 @@ mempr = "mempr.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-mempr = ["*.yaml", "SKILL.md", "demo_memory/**/*.md"]
+mempr = ["local/*", "*.yaml", "SKILL.md", "demo_memory/**/*.md"]
 
 [tool.ruff]
 line-length = 100
