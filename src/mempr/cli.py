@@ -187,10 +187,15 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
-    from .setup import AGENTS, setup
+    from .setup import AGENTS, SetupError, preview, setup
 
     agents = list(AGENTS) if not args.agent or "all" in args.agent else args.agent
-    for line in setup(_repo(args), args.vault, agents):
+    try:
+        lines = (preview if args.dry_run else setup)(_repo(args), args.vault, agents)
+    except SetupError as err:
+        sys.stderr.write(f"mempr setup: {err}\n")
+        return 2
+    for line in lines:
         print(line)
     return 0
 
@@ -323,6 +328,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         choices=["claude", "cursor", "codex", "all"],
         help="agent to set up (repeatable; default: all)",
+    )
+    setup.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="list the files setup would create or update, and change nothing",
     )
     setup.set_defaults(func=cmd_setup, agent=None)
 

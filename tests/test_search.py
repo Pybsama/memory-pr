@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from mempr.memory import add_fact
 from mempr.search import LEXICAL, NEIGHBORHOOD, format_search, search
 
@@ -81,6 +83,39 @@ def test_a_short_query_does_not_scan():
     assert result["hits"] == [] and result["connected"] == []
     assert "at least" in result["note"]
     assert "at least" in format_search(result)
+
+
+@pytest.mark.parametrize(
+    ("direct_count", "connected_count", "truncated"),
+    [(40, 40, False), (41, 0, True), (1, 41, True), (41, 41, True)],
+)
+def test_plain_search_warns_only_when_results_are_truncated(
+    tmp_path, direct_count, connected_count, truncated
+):
+    evidence = {"agent": "scout", "source": "notes/sample.md"}
+    direct = [
+        add_fact(
+            tmp_path, entity=f"orchard-{index:02d}", predicate="fruit", value="apple", **evidence
+        )
+        for index in range(direct_count)
+    ]
+    connected = [
+        add_fact(
+            tmp_path,
+            entity=f"basket-{index:02d}",
+            predicate="colour",
+            value="green",
+            derived_from=[direct[0]],
+            **evidence,
+        )
+        for index in range(connected_count)
+    ]
+
+    result = search(tmp_path, "orchard")
+    assert [row["fact"] for row in result["hits"]] == direct[:40]
+    assert [row["fact"] for row in result["connected"]] == connected[:40]
+    assert result["truncated"] is truncated
+    assert format_search(result).count("Try a narrower search.") == int(truncated)
 
 
 def test_the_page_runs_the_same_cypher():
