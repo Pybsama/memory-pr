@@ -5,12 +5,15 @@ Review agent memory as pull requests and require evidence before accepting chang
 [![PyPI version](https://img.shields.io/pypi/v/mempr)](https://pypi.org/project/mempr/)
 [![PyPI downloads per month](https://img.shields.io/pypi/dm/mempr)](https://pypi.org/project/mempr/)
 
-Install from PyPI with `pip install mempr`. Since its first release on 5 Dec 2026, [`mempr` on PyPI](https://pypi.org/project/mempr/) has 463 downloads excluding mirrors (1,720 including mirrors).
+[![CI](https://github.com/himanshu748/memory-pr/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshu748/memory-pr/actions/workflows/ci.yml)
+[Contribute](CONTRIBUTING.md) · [Good first issues](https://github.com/himanshu748/memory-pr/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [Action setup](docs/action-setup.md) · [CLI guide](docs/usage.md)
+
+Install the published CLI with `pip install mempr`. For changes under development, [install from a checkout](#reproduce-from-a-checkout).
 
 [Try the merge challenge](https://memory-pr.vercel.app/#walkthrough) ·
 [Judge guide](JUDGES.md) · [Proof and limits](PROOF.md)
 
-## Judge in 60 seconds
+## Try it in 60 seconds
 
 No account, API key, model or Docker. Pick one path:
 
@@ -152,7 +155,28 @@ source links. If GitHub rate-limits unauthenticated requests, set
 `GITHUB_TOKEN` to your own token before retrying. The demos above do not
 need it.
 
-**Run the tests.**
+### Keep memory values out of CI logs
+
+From this checkout, compare the current branch with a locally available base.
+Use `--summary` to print a single JSON object instead of the detailed Markdown review.
+
+```sh
+mempr check --base origin/main --head HEAD --summary
+```
+
+For identical revisions, the result looks like this.
+
+```json
+{"blocked": false, "problems": 0, "warnings": 0, "added": 0, "removed": 0}
+```
+
+The last two counts measure graph triples. A warning alone passes. Exit codes are
+0 for pass, 1 for blocked, and 2 for a usage or review setup error. Check the exit
+code before parsing stdout. Errors on stderr can include paths or ref names.
+Use a separate invocation for detailed artifacts (`--out` or `--json`), which may
+contain facts, queries and source links.
+
+### Run the tests
 
 ```bash
 ./test.sh

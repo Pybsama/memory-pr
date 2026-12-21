@@ -1,0 +1,26 @@
+name: Bug report
+description: Reproduce a problem with a small synthetic example
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Use invented facts and remove credentials, private notes and repository URLs.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal vault or sequence of commands. For merge problems, describe both branches.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+      description: Include the observed verdict, exit code or redacted error.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Include the mempr version or commit, OS and relevant Python, Git, Node or browser versions.

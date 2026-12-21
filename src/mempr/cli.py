@@ -36,6 +36,16 @@ def cmd_check(args: argparse.Namespace) -> int:
     except gitutil.GitError as err:
         sys.stderr.write(f"mempr check: {err}\n")
         return 2
+    if args.summary:
+        summary = {
+            "blocked": result.blocked,
+            "problems": result.problem_count,
+            "warnings": len(result.warnings),
+            "added": len(result.added),
+            "removed": len(result.removed),
+        }
+        print(json.dumps(summary))
+        return 1 if result.blocked else 0
     if args.json:
         Path(args.json).write_text(json.dumps(result.to_dict(), indent=2) + "\n", "utf-8")
     text = render(result)
@@ -215,6 +225,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check.add_argument("--out", help="write the Markdown comment to this file")
     check.add_argument("--json", help="write the review as JSON to this file")
+    check.add_argument(
+        "--summary", action="store_true", help="print only the verdict and counts as JSON"
+    )
     check.set_defaults(func=cmd_check)
 
     demo = sub.add_parser("demo", help="run one scripted memory change in a disposable clone")
@@ -302,7 +315,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "summary", False) and (args.json or args.out):
+        parser.error("--summary cannot be combined with --json or --out")
     return args.func(args)
 
 
