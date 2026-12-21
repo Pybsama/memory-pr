@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -199,7 +200,16 @@ def export(repo: Path, rev: str, pulls: list[str], vault: str, rules_file: str) 
 def cmd_export(args: argparse.Namespace) -> int:
     data = export(Path(args.repo).resolve(), args.rev, args.pull, args.vault, args.rules)
     text = json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
-    Path(args.out).write_text(text, "utf-8")
+    # Only the write is covered: review errors above keep their own handling.
+    try:
+        Path(args.out).write_text(text, "utf-8")
+    except OSError as err:
+        reason = err.strerror or type(err).__name__
+        sys.stderr.write(
+            f"mempr export: cannot write {args.out}: {reason}. "
+            "Choose a file path in an existing directory.\n"
+        )
+        return 2
     return 0
 
 

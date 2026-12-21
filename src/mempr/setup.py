@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shlex
 import shutil
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -21,11 +22,31 @@ def base_command() -> list[str]:
     return [found] if found else list(UVX)
 
 
-def _merge(path: Path, update) -> None:
-    data = json.loads(path.read_text("utf-8")) if path.exists() else {}
+class SetupError(ValueError):
+    """An existing configuration file cannot be updated."""
+
+
+@dataclass(frozen=True)
+class Write:
+    path: Path
+    text: str
+
+
+def _merged(repo: Path, path: Path, update) -> str:
+    """The new text of a JSON config file, with `update` applied to what is there now."""
+    if path.exists():
+        try:
+            data = json.loads(path.read_text("utf-8"))
+        except json.JSONDecodeError as err:
+            # Name the file and position only: never echo existing configuration values.
+            where = path.relative_to(repo).as_posix()
+            raise SetupError(f"{where}: not valid JSON (line {err.lineno})") from None
+        if not isinstance(data, dict):
+            raise SetupError(f"{path.relative_to(repo).as_posix()}: expected a JSON object")
+    else:
+        data = {}
     update(data)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", "utf-8")
+    return json.dumps(data, indent=2) + "\n"
 
 
 def _server(data: dict, cmd: list[str], repo: Path, vault: str) -> None:
@@ -56,28 +77,59 @@ def _hook(data: dict, cmd: list[str], repo: Path, vault: str) -> None:
     groups.append({"matcher": EDITS, "hooks": [{"type": "command", "command": line}]})
 
 
-def setup(repo: Path, vault: str, agents: list[str], cmd: list[str] | None = None) -> list[str]:
-    """Write each agent's config into `repo`; returns what was done, one line each."""
-    repo, cmd, done = repo.resolve(), cmd or base_command(), []
-    skill = (Path(__file__).with_name("SKILL.md")).read_text("utf-8")
+def plan(
+    repo: Path, vault: str, agents: list[str], cmd: list[str] | None = None
+) -> tuple[list[Write], list[str]]:
+    """The files setup writes into `repo`, with their new text, and what it reports, one line each.
+    Reads existing files but changes nothing."""
+    repo, cmd, writes, done = repo.resolve(), cmd or base_command(), [], []
     if "claude" in agents:
-        _merge(repo / ".mcp.json", lambda d: _server(d, cmd, repo, vault))
-        _merge(repo / ".claude" / "settings.json", lambda d: _hook(d, cmd, repo, vault))
-        target = repo / ".claude" / "skills" / "memory-pr" / "SKILL.md"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(skill, "utf-8")
+        mcp_json, settings = repo / ".mcp.json", repo / ".claude" / "settings.json"
+        skill = (Path(__file__).with_name("SKILL.md")).read_text("utf-8")
+        writes += [
+            Write(mcp_json, _merged(repo, mcp_json, lambda d: _server(d, cmd, repo, vault))),
+            Write(settings, _merged(repo, settings, lambda d: _hook(d, cmd, repo, vault))),
+            Write(repo / ".claude" / "skills" / "memory-pr" / "SKILL.md", skill),
+        ]
         done += [
             "Claude Code: MCP server in .mcp.json",
             "Claude Code: recall hook before every edit in .claude/settings.json",
             "Claude Code: skill in .claude/skills/memory-pr/SKILL.md",
         ]
     if "cursor" in agents:
-        _merge(repo / ".cursor" / "mcp.json", lambda d: _server(d, cmd, repo, vault))
+        cursor = repo / ".cursor" / "mcp.json"
+        writes.append(Write(cursor, _merged(repo, cursor, lambda d: _server(d, cmd, repo, vault))))
         done.append("Cursor: MCP server in .cursor/mcp.json")
     if "codex" in agents:
         args = shlex.join(cmd + ["--repo", str(repo), "--vault", vault, "mcp"])
         done.append(f"Codex: run `codex mcp add memory -- {args}` (Codex keeps it in ~/.codex)")
+    return writes, done
+
+
+def setup(repo: Path, vault: str, agents: list[str], cmd: list[str] | None = None) -> list[str]:
+    """Write each agent's config into `repo`; returns what was done, one line each."""
+    writes, done = plan(repo, vault, agents, cmd)
+    # Every file is planned before any is written, so a bad file leaves the others untouched.
+    for write in writes:
+        write.path.parent.mkdir(parents=True, exist_ok=True)
+        write.path.write_text(write.text, "utf-8")
     return done
+
+
+def preview(repo: Path, vault: str, agents: list[str], cmd: list[str] | None = None) -> list[str]:
+    """What setup would do, without writing: each file as `create`, `update` or `unchanged`
+    with its path relative to `repo`, then any instruction setup prints (Codex)."""
+    writes, done = plan(repo, vault, agents, cmd)
+    root, lines = repo.resolve(), []
+    for write in writes:
+        if not write.path.exists():
+            status = "create"
+        elif write.path.read_text("utf-8") == write.text:
+            status = "unchanged"
+        else:
+            status = "update"
+        lines.append(f"{status}: {write.path.relative_to(root).as_posix()}")
+    return lines + [line for line in done if line.startswith("Codex:")]
 
 
 def _path(payload: dict[str, Any]) -> str:

@@ -87,6 +87,8 @@ def format_search(result: dict[str, Any]) -> str:
     lines = [
         f"{len(hits)} match(es), {len(connected)} connected fact(s) for {result['query']!r}.",
     ]
+    if result.get("truncated"):
+        lines.append("Some results were omitted. Try a narrower search.")
     for hit in hits:
         sources = ", ".join(uri for uri in hit["sources"] if uri) or "no source"
         lines.append(

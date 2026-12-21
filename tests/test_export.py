@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from mempr import export as export_module
 from mempr.cli import main
 from mempr.export import export
 
@@ -120,6 +121,34 @@ def test_cli_writes_json(repo, tmp_path, monkeypatch):
     data = json.loads(out.read_text())
     assert data["rev"] == repo.git("rev-parse", "main")
     assert [p["id"] for p in data["pulls"]] == ["agent/bad"]
+
+
+def test_cli_writes_utf8_json(tmp_path, monkeypatch):
+    monkeypatch.setattr(export_module, "export", lambda *args: {"owner": "zoë"})
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "out.json"
+    assert main(["export", "--out", str(out)]) == 0
+    assert "zoë" in out.read_text("utf-8")
+    assert json.loads(out.read_text("utf-8")) == {"owner": "zoë"}
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param(lambda tmp: tmp, id="existing-directory"),
+        pytest.param(lambda tmp: tmp / "missing" / "out.json", id="missing-parent"),
+    ],
+)
+def test_cli_reports_an_unwritable_destination(repo, tmp_path, monkeypatch, capsys, target):
+    monkeypatch.chdir(repo.path)
+    out = target(tmp_path)
+    assert main(["export", "--rev", "main", "--out", str(out)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(f"mempr export: cannot write {out}: ")
+    assert "Traceback" not in captured.err
+    assert "postgres-15" not in captured.err  # no graph contents
+    assert not (tmp_path / "missing").exists()  # the missing parent is not created
 
 
 def _build_site():

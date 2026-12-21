@@ -17,6 +17,12 @@ hands it to the agent as context. The hook never blocks an edit, and says nothin
 nothing is known. Existing entries in those files are kept; running it twice changes
 nothing.
 
+To see what it would touch first, add `--dry-run`. It lists each file as `create`,
+`update` or `unchanged`, with its path relative to the repository, prints the Codex line,
+and writes nothing. It never prints what is already in those files. If one of them is not
+valid JSON, setup and the preview both stop with exit code 2 and name the file, without
+changing any file.
+
 To configure it by hand instead:
 
 `mempr mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio, so Claude Code,

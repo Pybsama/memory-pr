@@ -186,6 +186,10 @@ def test_two_sources_with_the_same_note_name_are_refused(repo):
         ("- id: [broken", "invalid YAML"),
         ("rules: []", "expected a list of review rules"),
         ("- id: custom\n  severity: block\n", "'title' must be a string"),
+        (
+            "- id: custom\n  severity: block\n  title: t\n  message: m\n  cypher: RETURN 1\n" * 2,
+            "rule #2: id 'custom' is already used by rule #1",
+        ),
     ],
 )
 def test_check_reports_invalid_rule_configuration(repo, capsys, rules, error):
