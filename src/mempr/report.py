@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 
 from .check import Review
@@ -10,6 +11,16 @@ from .vault import Triple
 
 MARKER = "<!-- mempr-review -->"
 LIST_LIMIT = 25
+
+
+def _inline_code(text: str) -> str:
+    single_line = text.replace("\r\n", "\\n").replace("\r", "\\r").replace("\n", "\\n")
+    max_run = max((len(match.group(0)) for match in re.finditer(r"`+", single_line)), default=0)
+    fence = "`" * (max_run + 1)
+    needs_pad = single_line.startswith("`") or single_line.endswith("`")
+    if needs_pad:
+        return f"{fence} {single_line} {fence}"
+    return f"{fence}{single_line}{fence}"
 
 
 def fact(t: Triple) -> str:
@@ -20,7 +31,7 @@ def fact(t: Triple) -> str:
         text = value if isinstance(value, str) else json.dumps(value)
         if len(text) > 80:
             text = text[:77] + "..."
-        return f"`{t[1]}`.{t[2]} = `{text}`"
+        return f"`{t[1]}`.{t[2]} = {_inline_code(text)}"
     props = json.loads(t[4])
     suffix = f" {json.dumps(props)}" if props else ""
     return f"`{t[1]}` -[:{t[2]}]-> `{t[3]}`{suffix}"
