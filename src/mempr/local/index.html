@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Memory PR · Local vault</title>
+    <link rel="stylesheet" href="/local.css" />
+    <script src="/local.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <b><span class="mark">⑂</span> memory-pr</b><span id="version">Opening vault…</span>
+    </header>
+    <main>
+      <div class="intro">
+        <div>
+          <h1>Memory explorer</h1>
+          <p id="stats" role="status">Reading the committed snapshot…</p>
+        </div>
+        <button id="new">+ Preview a fact</button>
+      </div>
+      <div id="error" role="alert" hidden></div>
+      <div class="panes">
+        <section>
+          <h2>Browse</h2>
+          <form id="search">
+            <input
+              type="search"
+              id="term"
+              aria-label="Search memory"
+              placeholder="Search facts and sources"
+            /><button>Search</button>
+          </form>
+          <p id="count" role="status"></p>
+          <div id="matches"></div>
+        </section>
+        <section id="details">
+          <h2>Inspector</h2>
+          <p>Select a node to explore its connections.</p>
+        </section>
+      </div>
+      <footer>
+        Local snapshot · Restart the service to load a newer commit. Previews never write to Git.
+      </footer>
+    </main>
+    <dialog id="draft">
+      <form id="review">
+        <div class="intro">
+          <h2>Preview a fact</h2>
+          <button type="button" id="close" aria-label="Close">×</button>
+        </div>
+        <p>Review a proposed change against the selected revision. Nothing will be saved.</p>
+        <label>Entity<input name="entity" required placeholder="payments-api" /></label>
+        <label>Predicate<input name="predicate" required placeholder="database" /></label>
+        <label>Value<input name="value" required maxlength="120" /></label>
+        <label
+          >Source path<input name="source" required maxlength="200" placeholder="docs/design.md"
+        /></label>
+        <label>Agent<input name="agent" required value="local" /></label>
+        <button id="submit">Run review</button>
+        <output id="verdict" role="status"></output>
+        <pre id="findings"></pre>
+      </form>
+    </dialog>
+  </body>
+</html>

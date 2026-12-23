@@ -1,0 +1,20 @@
+services:
+  memory-pr:
+    build: .
+    image: memory-pr:local
+    command: ["--vault", "${MEMPR_VAULT:-memory}", "serve", "--host", "0.0.0.0", "--ref", "${MEMPR_REF:-HEAD}"]
+    ports:
+      - "127.0.0.1:${MEMPR_PORT:-8619}:8619"
+    volumes:
+      - type: bind
+        source: ${MEMPR_REPO:-.}
+        target: /repo
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

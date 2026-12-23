@@ -12,7 +12,7 @@ license = "MIT"
 dependencies = ["relate-db>=1.2,<2", "PyYAML>=6", "mcp>=1.12,<2", "tomli>=2; python_version < '3.11'"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "jsonschema>=4.18,<5"]
 
 [project.urls]
 Homepage = "https://github.com/himanshu748/memory-pr"
@@ -26,7 +26,7 @@ mempr = "mempr.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-mempr = ["*.yaml", "SKILL.md", "demo_memory/**/*.md"]
+mempr = ["local/*", "*.yaml", "SKILL.md", "demo_memory/**/*.md"]
 
 [tool.ruff]
 line-length = 100

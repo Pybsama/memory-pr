@@ -36,6 +36,16 @@ def cmd_check(args: argparse.Namespace) -> int:
     except gitutil.GitError as err:
         sys.stderr.write(f"mempr check: {err}\n")
         return 2
+    if args.summary:
+        summary = {
+            "blocked": result.blocked,
+            "problems": result.problem_count,
+            "warnings": len(result.warnings),
+            "added": len(result.added),
+            "removed": len(result.removed),
+        }
+        print(json.dumps(summary))
+        return 1 if result.blocked else 0
     if args.json:
         Path(args.json).write_text(json.dumps(result.to_dict(), indent=2) + "\n", "utf-8")
     text = render(result)
@@ -86,6 +96,50 @@ def cmd_recall(args: argparse.Namespace) -> int:
         sources = ", ".join(f["source_urls"] or f["sources"]) or "no source"
         agents = ", ".join(f["agents"]) or "unknown"
         print(f"{args.entity} {f['predicate']} = {f['value']}  [{sources}; by {agents}]")
+    return 0
+
+
+def _explain_links(items: list[dict]) -> str:
+    if not items:
+        return "none"
+    return ", ".join(f"{item['fact']} ({item['status'] or 'missing'})" for item in items)
+
+
+def _explain_text(fact: str, detail: dict) -> str:
+    entities = ", ".join(detail["entities"]) or "(no entity)"
+    status = detail["status"] or "missing"
+    recalled = "yes" if detail["returned_by_recall"] else "no"
+    sources = ", ".join(detail["source_urls"] or detail["sources"]) or "none"
+    agents = ", ".join(detail["agents"]) or "unknown"
+    return "\n".join(
+        [
+            fact,
+            f"  claim:         {entities} {detail['predicate']} = {detail['value']}",
+            f"  status:        {status} (returned by recall: {recalled})",
+            f"  sources:       {sources}",
+            f"  agents:        {agents}",
+            f"  derived_from:  {_explain_links(detail['derived_from'])}",
+            f"  used_by:       {_explain_links(detail['used_by'])}",
+            f"  supersedes:    {_explain_links(detail['supersedes'])}",
+            f"  superseded_by: {_explain_links(detail['superseded_by'])}",
+        ]
+    )
+
+
+def cmd_explain(args: argparse.Namespace) -> int:
+    vault = _vault(args)
+    if not vault.is_dir():
+        sys.stderr.write(f"mempr explain: no memory folder at {vault}\n")
+        return 2
+    detail = memory.explain_fact(vault, args.fact)
+    if args.as_json:
+        payload = {"fact": args.fact, "known": detail is not None, "detail": detail}
+        print(json.dumps(payload, indent=2, default=str, ensure_ascii=False))
+        return 0 if detail is not None else 1
+    if detail is None:
+        sys.stderr.write(f"mempr explain: unknown fact {args.fact!r}\n")
+        return 1
+    print(_explain_text(args.fact, detail))
     return 0
 
 
@@ -177,10 +231,15 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
-    from .setup import AGENTS, setup
+    from .setup import AGENTS, SetupError, preview, setup
 
     agents = list(AGENTS) if not args.agent or "all" in args.agent else args.agent
-    for line in setup(_repo(args), args.vault, agents):
+    try:
+        lines = (preview if args.dry_run else setup)(_repo(args), args.vault, agents)
+    except SetupError as err:
+        sys.stderr.write(f"mempr setup: {err}\n")
+        return 2
+    for line in lines:
         print(line)
     return 0
 
@@ -198,6 +257,12 @@ def cmd_hook(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    from .serve import run
+
+    return run(args)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mempr", description="Pull requests for agent memory, checked with Relate."
@@ -207,6 +272,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vault", default="memory", help="vault folder inside the repository")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    serve = sub.add_parser("serve", help="browse and review a committed local vault")
+    serve.add_argument("--ref", default="HEAD", help="local Git revision to snapshot")
+    serve.add_argument("--port", type=int, default=8619, help="listen port, 0 to auto-select")
+    serve.add_argument(
+        "--host",
+        default="127.0.0.1",
+        choices=["127.0.0.1", "0.0.0.0"],
+        help="use 0.0.0.0 only inside a network-isolated container",
+    )
+    serve.set_defaults(func=cmd_serve)
+
     check = sub.add_parser("check", help="review merging one revision into another")
     check.add_argument("--base", default="origin/main", help="branch the change merges into")
     check.add_argument("--head", default="HEAD", help="revision with the change")
@@ -215,6 +291,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check.add_argument("--out", help="write the Markdown comment to this file")
     check.add_argument("--json", help="write the review as JSON to this file")
+    check.add_argument(
+        "--summary", action="store_true", help="print only the verdict and counts as JSON"
+    )
     check.set_defaults(func=cmd_check)
 
     demo = sub.add_parser("demo", help="run one scripted memory change in a disposable clone")
@@ -238,6 +317,13 @@ def build_parser() -> argparse.ArgumentParser:
     recall.add_argument("entity")
     recall.add_argument("--json", dest="as_json", action="store_true")
     recall.set_defaults(func=cmd_recall)
+
+    explain = sub.add_parser(
+        "explain", help="show a fact's status, sources, and direct dependencies"
+    )
+    explain.add_argument("fact", metavar="FACT_ID")
+    explain.add_argument("--json", dest="as_json", action="store_true")
+    explain.set_defaults(func=cmd_explain)
 
     add = sub.add_parser("add-fact", help="write a fact into the working tree")
     add.add_argument("--entity", required=True)
@@ -294,6 +380,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["claude", "cursor", "codex", "all"],
         help="agent to set up (repeatable; default: all)",
     )
+    setup.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="list the files setup would create or update, and change nothing",
+    )
     setup.set_defaults(func=cmd_setup, agent=None)
 
     hook = sub.add_parser("hook", help="Claude Code PreToolUse hook: recall before an edit")
@@ -302,7 +393,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "summary", False) and (args.json or args.out):
+        parser.error("--summary cannot be combined with --json or --out")
     return args.func(args)
 
 

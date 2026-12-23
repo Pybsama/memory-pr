@@ -39,12 +39,6 @@ def load(name: str):
     return module
 
 
-@pytest.fixture(autouse=True)
-def no_database(monkeypatch):
-    monkeypatch.delenv("NEON_DATABASE_URL", raising=False)
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-
-
 class FakeNeon:
     """Stands in for Neon's HTTP SQL endpoint and remembers every statement."""
 
@@ -204,8 +198,8 @@ def test_rejected_drafts_are_not_logged(review_server, neon, monkeypatch):
     [urllib.error.URLError("down"), TimeoutError("slow"), ValueError("bad json"), OSError("reset")],
 )
 def test_database_errors_do_not_change_the_review(review_server, monkeypatch, failure):
-    monkeypatch.setenv("NEON_DATABASE_URL", NEON)
     _, before = call(review_server, {"draft": MYSQL})
+    monkeypatch.setenv("NEON_DATABASE_URL", NEON)
     monkeypatch.setattr(review_log, "_http", FakeNeon(fail=failure))
     status, after = call(review_server, {"draft": MYSQL})
     assert status == 200

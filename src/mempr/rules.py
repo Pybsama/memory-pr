@@ -35,6 +35,7 @@ def _parse(text: str) -> list[Rule]:
         raise RuleConfigError("expected a list of review rules")
 
     rules = []
+    first_seen: dict[str, int] = {}
     for number, item in enumerate(items, 1):
         if not isinstance(item, dict):
             raise RuleConfigError(f"rule #{number}: expected a mapping")
@@ -45,6 +46,13 @@ def _parse(text: str) -> list[Rule]:
             raise RuleConfigError(f"rule #{number}: 'fix' must be a string")
         if item["severity"] not in ("block", "warn"):
             raise RuleConfigError(f"rule {item['id']!r}: severity must be 'block' or 'warn'")
+        # Within one file a repeated ID would silently keep only the last entry.
+        rule_id = item["id"]
+        if rule_id in first_seen:
+            raise RuleConfigError(
+                f"rule #{number}: id {rule_id!r} is already used by rule #{first_seen[rule_id]}"
+            )
+        first_seen[rule_id] = number
         rules.append(
             Rule(
                 id=item["id"],

@@ -1,0 +1,13 @@
+**
+!pyproject.toml
+!README.md
+!LICENSE
+!src/
+!src/mempr/
+!src/mempr/*.py
+!src/mempr/*.yaml
+!src/mempr/SKILL.md
+!src/mempr/local/
+!src/mempr/local/**
+!src/mempr/demo_memory/
+!src/mempr/demo_memory/**

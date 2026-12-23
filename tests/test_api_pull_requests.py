@@ -577,3 +577,45 @@ def test_other_methods_get_a_json_405(url):
 def test_vercel_builds_nothing_for_playground_branches():
     config = json.loads((ROOT / "vercel.json").read_text())
     assert config["git"]["deploymentEnabled"] == {"playground/*": False}
+
+
+@pytest.mark.parametrize("status", [204, 503])
+def test_dispatch_audits_only_accepted_reviews(monkeypatch, status):
+    from mempr import review_log
+
+    github = GitHub(**{"/pulls": (200, []), "/dispatches": (status, None)})
+    entries = []
+    monkeypatch.setattr(review_log, "record", lambda entry, env: entries.append(entry))
+    env = ON | {"NEON_DATABASE_URL": "postgresql://fake.invalid/db"}
+    if status != 204:
+        with pytest.raises(Refused):
+            open_request({"draft": MYSQL}, MEMORY, RULES, env, github)
+        assert entries == []
+        return
+    answer = open_request({"draft": MYSQL}, MEMORY, RULES, env, github)
+    assert set(answer) == {"id", "branch", "state", "expected"}
+    assert answer["expected"] == {"blocked": True, "rules": ["contradiction"]}
+    assert len(entries) == 1
+    assert entries[0]["blocked_count"] == 1
+    assert entries[0]["metadata"] == {"id": answer["id"], "branch": answer["branch"]}
+    assert "mysql-8.4" not in json.dumps(entries)
+
+
+def test_dispatch_counts_warnings_without_returning_findings(monkeypatch):
+    from mempr import review_log
+
+    review = {
+        "blocked": False,
+        "rules": [],
+        "problems": 0,
+        "review": {"added": ["private"], "findings": [{"severity": "warn"}] * 2},
+    }
+    monkeypatch.setattr(playground_pr, "review_request", lambda *args: review)
+    entries = []
+    monkeypatch.setattr(review_log, "record", lambda entry, env: entries.append(entry))
+    github = GitHub(**{"/pulls": (200, []), "/dispatches": (204, None)})
+    env = ON | {"NEON_DATABASE_URL": "postgresql://fake.invalid/db"}
+    answer = open_request({"draft": MYSQL}, MEMORY, RULES, env, github)
+    assert entries[0]["warning_count"] == 2
+    assert entries[0]["blocked_count"] == 0
+    assert "private" not in json.dumps([entries, answer])

@@ -5,12 +5,29 @@ Review agent memory as pull requests and require evidence before accepting chang
 [![PyPI version](https://img.shields.io/pypi/v/mempr)](https://pypi.org/project/mempr/)
 [![PyPI downloads per month](https://img.shields.io/pypi/dm/mempr)](https://pypi.org/project/mempr/)
 
-Install from PyPI with `pip install mempr`. Since its first release on 5 Dec 2026, [`mempr` on PyPI](https://pypi.org/project/mempr/) has 463 downloads excluding mirrors (1,720 including mirrors).
+[![CI](https://github.com/himanshu748/memory-pr/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshu748/memory-pr/actions/workflows/ci.yml)
+[Contribute](CONTRIBUTING.md) · [Good first issues](https://github.com/himanshu748/memory-pr/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [Action setup](docs/action-setup.md) · [CLI guide](docs/usage.md)
+
+Install the published CLI with `pip install mempr`. For changes under development, [install from a checkout](#reproduce-from-a-checkout).
 
 [Try the merge challenge](https://memory-pr.vercel.app/#walkthrough) ·
 [Judge guide](JUDGES.md) · [Proof and limits](PROOF.md)
 
-## Judge in 60 seconds
+## Self-host the memory explorer
+
+From this checkout, run `python -m pip install .` in a virtual environment and
+start `mempr serve`. With Docker, use `docker compose up --build`.
+Open [localhost:8619](http://127.0.0.1:8619) to explore the committed graph,
+follow evidence and preview a fact without changing your files.
+
+```sh
+mempr --repo /path/to/your/checkout --vault memory serve --ref HEAD
+```
+
+For a single trusted operator on loopback. [Setup, API and verification](docs/self-hosting.md) ·
+[Self-hosting roadmap](https://github.com/himanshu748/memory-pr/issues/170)
+
+## Try it in 60 seconds
 
 No account, API key, model or Docker. Pick one path:
 
@@ -152,7 +169,30 @@ source links. If GitHub rate-limits unauthenticated requests, set
 `GITHUB_TOKEN` to your own token before retrying. The demos above do not
 need it.
 
-**Run the tests.**
+### Keep memory values out of CI logs
+
+From this checkout, compare the current branch with a locally available base.
+Use `--summary` to print a single JSON object instead of the detailed Markdown review.
+
+```sh
+mempr check --base origin/main --head HEAD --summary
+```
+
+For identical revisions, the result looks like this.
+
+```json
+{"blocked": false, "problems": 0, "warnings": 0, "added": 0, "removed": 0}
+```
+
+The last two counts measure graph triples. A warning alone passes. Exit codes are
+0 for pass, 1 for blocked, and 2 for a usage or review setup error. Check the exit
+code before parsing stdout. Errors on stderr can include paths or ref names.
+Use a separate invocation for detailed artifacts (`--out` or `--json`), which may
+contain facts, queries and source links. For machine consumers of `--json FILE`,
+see the [detailed check report schema guide](docs/check-report-schema.md) and
+[`schemas/check-report-v1.schema.json`](schemas/check-report-v1.schema.json).
+
+### Run the tests
 
 ```bash
 ./test.sh
@@ -211,6 +251,7 @@ Built by [Himanshu Kumar](https://devpost.com/himanshu748) for the [Relate by Ne
 ## Docs
 
 - [How it works](docs/how-it-works.md): the vault schema, the review rules, why a text diff is not enough, Relate's `directory` mode
+- [Check report JSON Schema](docs/check-report-schema.md): contract, forward-compatibility rules and local validation for `mempr check --json FILE`
 - [Try it / backend](docs/usage.md): the browser playground, real repositories, the API and how a page draft becomes a real GitHub PR
 - [Set up the GitHub Action](docs/action-setup.md) and require the memory review before merging
 - [Use it from an agent](docs/agents.md): `mempr setup`, the MCP tools, the skill and the composite Action for your own repo, plus the judge's scorecard map

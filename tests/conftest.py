@@ -5,7 +5,24 @@ from pathlib import Path
 
 import pytest
 
-from mempr import memory
+from mempr import memory, review_log
+
+
+@pytest.fixture(autouse=True)
+def offline_audit_log(monkeypatch):
+    """Tests must opt into logging with a fake transport, even on configured hosts."""
+    monkeypatch.delenv("NEON_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    attempted = []
+
+    def deny_transport(*args, **kwargs):
+        attempted.append(True)
+        raise AssertionError("test must inject an audit transport")
+
+    monkeypatch.setattr(review_log, "_http", deny_transport)
+    yield
+    # Production logging swallows transport errors, so check again at teardown.
+    assert not attempted, "a test attempted a live audit request"
 
 
 class Repo:

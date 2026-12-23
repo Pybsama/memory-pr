@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from . import review_log
 from .playground import BadDraft, clean, review_request
 from .rules import Rule
 
@@ -242,9 +243,14 @@ def open_request(
     )
     if status != 204:
         raise Refused(502, "GitHub did not accept the request. Try again in a minute.")
+    # Count findings before reducing the public response to a verdict and rule IDs.
+    branch = BRANCH_PREFIX + ident
+    review_log.log_review(
+        "/api/pull-requests", "playground_pr", review, {"id": ident, "branch": branch}, env
+    )
     return {
         "id": ident,
-        "branch": BRANCH_PREFIX + ident,
+        "branch": branch,
         "state": "queued",
         "expected": {"blocked": review["blocked"], "rules": review["rules"]},
     }

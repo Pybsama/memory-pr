@@ -123,6 +123,9 @@ mempr recall payments-api
 # Keyword, then the facts up to 6 hops along DERIVED_FROM. No model.
 mempr search postgres
 
+# Trace one fact back to its status, sources, and direct dependencies
+mempr explain payments-api--backup-job--nightly-pg-dump
+
 # Any Cypher, straight on the Markdown files
 mempr query "MATCH p = (f:Fact)-[:DERIVED_FROM*]->(r:Fact {name: 'payments-api--database--postgres-15'}) RETURN f.name AS fact, length(p) AS hops"
 
@@ -137,7 +140,20 @@ mempr check --base origin/main --head HEAD
 `mempr search` matches entity names, predicates, values, statements and source paths,
 then walks `DERIVED_FROM`. Searching for `postgres` also returns the restore drill two
 hops away. `mempr search --json` includes the two Cypher queries. The page's search box
-runs the same queries in Relate's WebAssembly build.
+runs the same queries in Relate's WebAssembly build. To validate detailed reports written
+by `mempr check --json FILE`, see the [check report schema guide](check-report-schema.md)
+and [`schemas/check-report-v1.schema.json`](../schemas/check-report-v1.schema.json).
+
+`mempr explain FACT_ID` traces one exact fact ID (including superseded and retracted facts)
+back to its status, sources, agents, and direct `DERIVED_FROM` / `SUPERSEDES` links.
+`mempr explain FACT_ID --json` returns the same `fact`, `known` and `detail` fields
+as the MCP `explain_fact` tool. For a known fact, `known` is true and `detail`
+contains `predicate`, `value`, `status`, `statement`, `entities`, `sources`, `source_urls`,
+`agents`, `supersedes`, `superseded_by`, `derived_from`, `used_by` and `returned_by_recall`.
+
+For an unknown fact, the command exits with code `1`. JSON mode still returns
+a result such as `{"fact":"unknown","known":false,"detail":null}`. A missing vault
+exits with code `2`. Diagnostic messages go to stderr.
 
 ### Install the wheel from a checkout
 
