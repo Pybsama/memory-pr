@@ -188,7 +188,9 @@ The last two counts measure graph triples. A warning alone passes. Exit codes ar
 0 for pass, 1 for blocked, and 2 for a usage or review setup error. Check the exit
 code before parsing stdout. Errors on stderr can include paths or ref names.
 Use a separate invocation for detailed artifacts (`--out` or `--json`), which may
-contain facts, queries and source links.
+contain facts, queries and source links. For machine consumers of `--json FILE`,
+see the [detailed check report schema guide](docs/check-report-schema.md) and
+[`schemas/check-report-v1.schema.json`](schemas/check-report-v1.schema.json).
 
 ### Run the tests
 
@@ -249,6 +251,7 @@ Built by [Himanshu Kumar](https://devpost.com/himanshu748) for the [Relate by Ne
 ## Docs
 
 - [How it works](docs/how-it-works.md): the vault schema, the review rules, why a text diff is not enough, Relate's `directory` mode
+- [Check report JSON Schema](docs/check-report-schema.md): contract, forward-compatibility rules and local validation for `mempr check --json FILE`
 - [Try it / backend](docs/usage.md): the browser playground, real repositories, the API and how a page draft becomes a real GitHub PR
 - [Set up the GitHub Action](docs/action-setup.md) and require the memory review before merging
 - [Use it from an agent](docs/agents.md): `mempr setup`, the MCP tools, the skill and the composite Action for your own repo, plus the judge's scorecard map

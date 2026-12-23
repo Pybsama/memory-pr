@@ -140,7 +140,9 @@ mempr check --base origin/main --head HEAD
 `mempr search` matches entity names, predicates, values, statements and source paths,
 then walks `DERIVED_FROM`. Searching for `postgres` also returns the restore drill two
 hops away. `mempr search --json` includes the two Cypher queries. The page's search box
-runs the same queries in Relate's WebAssembly build.
+runs the same queries in Relate's WebAssembly build. To validate detailed reports written
+by `mempr check --json FILE`, see the [check report schema guide](check-report-schema.md)
+and [`schemas/check-report-v1.schema.json`](../schemas/check-report-v1.schema.json).
 
 `mempr explain FACT_ID` traces one exact fact ID (including superseded and retracted facts)
 back to its status, sources, agents, and direct `DERIVED_FROM` / `SUPERSEDES` links.

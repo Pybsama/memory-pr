@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/himanshu748/memory-pr/blob/main/schemas/check-report-v1.schema.json",
+  "title": "memory-pr Detailed Check Report (v1)",
+  "description": "Schema for the detailed JSON report emitted by `Review.to_dict()` and written by `mempr check --json FILE` (distinct from `mempr check --summary`). The boolean verdict field is `blocked`. Objects allow additional properties for forward compatibility.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "base",
+    "head",
+    "merge_base",
+    "blocked",
+    "problems",
+    "added",
+    "removed",
+    "git_conflicts",
+    "property_conflicts",
+    "dropped",
+    "file_issues",
+    "findings"
+  ],
+  "properties": {
+    "base": {
+      "type": "string",
+      "description": "Resolved base revision identifier (typically a Git commit SHA from `git rev-parse`, or a label from `review_vaults`)."
+    },
+    "head": {
+      "type": "string",
+      "description": "Resolved head revision identifier (typically a Git commit SHA from `git rev-parse`, or a label from `review_vaults`)."
+    },
+    "merge_base": {
+      "type": "string",
+      "description": "Common ancestor revision identifier (typically a Git commit SHA from `git merge-base`, or the base label from `review_vaults`)."
+    },
+    "blocked": {
+      "type": "boolean",
+      "description": "Overall review verdict: true when `problems` is greater than 0, false otherwise. Warnings alone do not set `blocked` to true."
+    },
+    "problems": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Count of blocking problems: `len(git_conflicts) + len(property_conflicts) + len(file_issues) + (1 if dropped else 0) + len(blocking findings)`."
+    },
+    "added": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/triple"
+      },
+      "description": "Graph triples present in the head graph that were absent in the common ancestor."
+    },
+    "removed": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/triple"
+      },
+      "description": "Graph triples present in the common ancestor that are absent in the head graph."
+    },
+    "git_conflicts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Repository-relative paths that Git could not merge cleanly."
+    },
+    "property_conflicts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/propertyConflict"
+      },
+      "description": "Properties changed to different values on both base and head since the common ancestor."
+    },
+    "dropped": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/triple"
+      },
+      "description": "Graph triples expected in the three-way graph merge that disappeared after Git's text merge."
+    },
+    "file_issues": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/fileIssue"
+      },
+      "description": "Newly introduced Markdown or YAML frontmatter lint issues in the vault."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      },
+      "description": "Newly introduced Cypher review rule findings (`block` and `warn`)."
+    }
+  },
+  "$defs": {
+    "triple": {
+      "description": "One graph fact serialized as a tagged JSON array: node (length 2), property (length 4), or relationship (length 5).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/nodeTriple"
+        },
+        {
+          "$ref": "#/$defs/propTriple"
+        },
+        {
+          "$ref": "#/$defs/relTriple"
+        }
+      ]
+    },
+    "nodeTriple": {
+      "description": "Note node fact: [\"node\", node_id].",
+      "type": "array",
+      "prefixItems": [
+        {
+          "const": "node"
+        },
+        {
+          "type": "string",
+          "description": "Node identifier such as `Fact/<name>` or `Entity/<name>`."
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2,
+      "items": false
+    },
+    "propTriple": {
+      "description": "Node property fact: [\"prop\", node_id, key, json_value].",
+      "type": "array",
+      "prefixItems": [
+        {
+          "const": "prop"
+        },
+        {
+          "type": "string",
+          "description": "Node identifier."
+        },
+        {
+          "type": "string",
+          "description": "Property key (excluding `name`)."
+        },
+        {
+          "type": "string",
+          "description": "JSON-encoded property value serialized with sorted keys."
+        }
+      ],
+      "minItems": 4,
+      "maxItems": 4,
+      "items": false
+    },
+    "relTriple": {
+      "description": "Relationship fact: [\"rel\", src_id, rel_type, dst_id, json_props].",
+      "type": "array",
+      "prefixItems": [
+        {
+          "const": "rel"
+        },
+        {
+          "type": "string",
+          "description": "Source node identifier."
+        },
+        {
+          "type": "string",
+          "description": "Relationship type (for example `ABOUT`, `SOURCE`, or `SUPERSEDES`)."
+        },
+        {
+          "type": "string",
+          "description": "Destination node identifier."
+        },
+        {
+          "type": "string",
+          "description": "JSON-encoded relationship properties object serialized with sorted keys."
+        }
+      ],
+      "minItems": 5,
+      "maxItems": 5,
+      "items": false
+    },
+    "propertyConflict": {
+      "description": "A property modified to different values on both branches since the common ancestor.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "node",
+        "key",
+        "base_value",
+        "head_value"
+      ],
+      "properties": {
+        "node": {
+          "type": "string",
+          "description": "Node identifier."
+        },
+        "key": {
+          "type": "string",
+          "description": "Conflicting property key."
+        },
+        "base_value": {
+          "type": "string",
+          "description": "JSON-encoded property value on the base branch."
+        },
+        "head_value": {
+          "type": "string",
+          "description": "JSON-encoded property value on the head branch."
+        }
+      }
+    },
+    "fileIssue": {
+      "description": "A Markdown or YAML frontmatter lint error in a vault note.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "kind",
+        "path",
+        "detail"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "duplicate_key",
+            "bad_frontmatter",
+            "conflict_marker",
+            "name_mismatch"
+          ],
+          "description": "Machine-readable lint category."
+        },
+        "path": {
+          "type": "string",
+          "description": "Vault-relative POSIX path to the affected note."
+        },
+        "detail": {
+          "type": "string",
+          "description": "Human-readable explanation of the lint error."
+        }
+      }
+    },
+    "finding": {
+      "description": "One row returned by a Cypher review rule that was not present on the base branch.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "rule",
+        "severity",
+        "text",
+        "cypher",
+        "row"
+      ],
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "Rule identifier (built-in or custom)."
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "block",
+            "warn"
+          ],
+          "description": "Whether the finding blocks the review (`block`) or warns only (`warn`)."
+        },
+        "text": {
+          "type": "string",
+          "description": "Rule message template formatted with `row`."
+        },
+        "cypher": {
+          "type": "string",
+          "description": "Trimmed Cypher query for the rule."
+        },
+        "row": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Raw column mapping returned by the rule's Cypher query; arbitrary column names and JSON value types are permitted."
+        }
+      }
+    }
+  }
+}
