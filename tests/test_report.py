@@ -11,7 +11,9 @@ from mempr.report import MARKER, _bullets, fact, render
 
 class ReportFormattingTests(unittest.TestCase):
     def test_ordinary_and_empty_values(self) -> None:
-        self.assertEqual(fact(("prop", "svc", "owner", json.dumps("team-a"))), "`svc`.owner = `team-a`")
+        self.assertEqual(
+            fact(("prop", "svc", "owner", json.dumps("team-a"))), "`svc`.owner = `team-a`"
+        )
         self.assertEqual(fact(("prop", "svc", "note", json.dumps(""))), "`svc`.note = ``")
         self.assertEqual(fact(("prop", "svc", "replicas", json.dumps(3))), "`svc`.replicas = `3`")
 
