@@ -169,7 +169,17 @@ def cmd_retract(args: argparse.Namespace) -> int:
 def cmd_mcp(args: argparse.Namespace) -> int:
     from .mcp_server import Settings, serve
 
-    serve(Settings(_repo(args), args.vault, args.base, args.rules, args.remote, args.read_ref))
+    serve(
+        Settings(
+            _repo(args),
+            args.vault,
+            args.base,
+            args.rules,
+            args.remote,
+            args.read_ref,
+            read_only=args.read_only,
+        )
+    )
     return 0
 
 
@@ -367,10 +377,15 @@ def build_parser() -> argparse.ArgumentParser:
     scan.set_defaults(func=cmd_scan)
 
     mcp = sub.add_parser("mcp", help="serve the memory to an agent over MCP (stdio)")
-    mcp.add_argument("--base", default="origin/main", help="branch proposals start from")
+    mcp.add_argument("--base", default="origin/main", help="base branch for reviews and proposals")
     mcp.add_argument("--read-ref", help="git ref to read by default instead of the working tree")
     mcp.add_argument("--rules", default="memory-rules.yaml", help="extra rules file on the base")
     mcp.add_argument("--remote", default="origin", help="remote that pull requests are pushed to")
+    mcp.add_argument(
+        "--read-only",
+        action="store_true",
+        help="expose only read and review tools",
+    )
     mcp.set_defaults(func=cmd_mcp)
 
     setup = sub.add_parser("setup", help="add the memory to Claude Code, Cursor or Codex")

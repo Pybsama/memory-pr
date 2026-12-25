@@ -54,6 +54,14 @@ Shared project memory, reviewed like code. It is a graph of facts kept as Markdo
 """
 
 
+READ_ONLY_INSTRUCTIONS = """\
+Read-only project memory. Use `recall` for a known entity and `search` for keywords.
+When nothing is known, do not guess. Check the source directly.
+Use `explain_fact` for provenance, `query` for read-only Cypher and `review` to check a merge.
+Pass a Git-backed read's `snapshot.commit` as `ref` to pin later reads to that revision.
+"""
+
+
 @dataclass(frozen=True)
 class Settings:
     repo: Path
@@ -62,6 +70,7 @@ class Settings:
     rules: str = "memory-rules.yaml"
     remote: str = "origin"
     read_ref: str | None = None
+    read_only: bool = False
 
 
 def _plain(value: Any) -> Any:
@@ -124,7 +133,7 @@ def _pull_request_target(repo: Path, remote: str, branch: str) -> tuple[str | No
 def _review(cfg: Settings, head: str, base: str) -> dict[str, Any]:
     # Rules come from the base branch, so a proposal cannot switch off its own review.
     rules = load_rules(gitutil.read_file(cfg.repo, base, cfg.rules))
-    result = review(cfg.repo, base, head, cfg.vault, rules)
+    result = review(cfg.repo, base, head, cfg.vault, rules, read_only=cfg.read_only)
     return {**result.to_dict(), "report": render(result)}
 
 
@@ -284,7 +293,9 @@ def _proposal(
 
 
 def build_server(cfg: Settings) -> FastMCP:
-    server = FastMCP("mempr", instructions=INSTRUCTIONS)
+    server = FastMCP(
+        "mempr", instructions=READ_ONLY_INSTRUCTIONS if cfg.read_only else INSTRUCTIONS
+    )
 
     @server.tool()
     def recall(entity: str, ref: str | None = None) -> dict[str, Any]:
@@ -296,15 +307,15 @@ def build_server(cfg: Settings) -> FastMCP:
         with _vault_at(cfg, ref) as (vault, provenance):
             facts = _plain(memory.recall(vault, entity))
         if not facts:
+            advice = "check the real source."
+            if not cfg.read_only:
+                advice = "check the real source, then record what you find with propose_fact."
             return {
                 "entity": entity,
                 "known": False,
                 "facts": [],
                 **provenance,
-                "answer": (
-                    f"Nothing known about {entity}. Do not guess: check the real source, "
-                    "then record what you find with propose_fact."
-                ),
+                "answer": f"Nothing known about {entity}. Do not guess: {advice}",
             }
         lines = [
             f"{entity} {f['predicate']} = {f['value']} "
@@ -354,15 +365,19 @@ def build_server(cfg: Settings) -> FastMCP:
         """Run a read-only Cypher query on the memory graph and return its rows.
 
         Labels: Fact, Entity, Source, Agent, Predicate. Relationships: ABOUT, SOURCE,
-        ASSERTED_BY, SUPERSEDES, DERIVED_FROM. Writing clauses are refused; use
-        propose_fact and retract_fact to change the memory.
+        ASSERTED_BY, SUPERSEDES, DERIVED_FROM. Writing clauses are refused.
 
         `ref` overrides the server's default git revision.
         """
         if not is_read_only(cypher):
             raise ValueError(
                 "query is read-only: CREATE, MERGE, SET, DELETE, REMOVE, DROP, FOREACH and "
-                "LOAD CSV are refused. Use propose_fact or retract_fact to change the memory."
+                "LOAD CSV are refused."
+                + (
+                    ""
+                    if cfg.read_only
+                    else " Use propose_fact or retract_fact to change the memory."
+                )
             )
         # A throwaway copy of the vault: even a write the check missed cannot reach the files.
         with _vault_at(cfg, ref) as (vault, provenance), open_vault(vault) as conn:
@@ -374,7 +389,6 @@ def build_server(cfg: Settings) -> FastMCP:
             **provenance,
         }
 
-    @server.tool()
     def propose_fact(
         entity: str,
         predicate: str,
@@ -424,7 +438,6 @@ def build_server(cfg: Settings) -> FastMCP:
             write=write,
         )
 
-    @server.tool()
     def retract_fact(
         fact: str,
         agent: str,
@@ -452,6 +465,10 @@ def build_server(cfg: Settings) -> FastMCP:
             open_pull_request=open_pull_request,
             write=write,
         )
+
+    if not cfg.read_only:
+        server.tool()(propose_fact)
+        server.tool()(retract_fact)
 
     @server.tool(name="review")
     def review_branch(head: str, base: str | None = None) -> dict[str, Any]:

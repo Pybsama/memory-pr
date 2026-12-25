@@ -145,8 +145,15 @@ def open_vault(
             tmp = tempfile.mkdtemp(prefix="mempr-")
             target = Path(tmp) / "vault"
             shutil.copytree(
-                vault, target, ignore=shutil.ignore_patterns(".relate", ".cypherlite.*")
+                vault,
+                target,
+                ignore=shutil.ignore_patterns(".relate", ".cypherlite.*"),
+                copy_function=shutil.copyfile,
             )
+            # copytree preserves directory modes, even from a read-only mount.
+            # Relate needs writable scratch directories for its regenerated indexes.
+            for directory, _, _ in os.walk(target):
+                Path(directory).chmod(0o700)
             for rel in exclude or set():
                 path = target / rel
                 if path.is_file():

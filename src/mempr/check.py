@@ -183,7 +183,9 @@ def review_vaults(
     return _judge(Review(base=base, head=head, merge_base=base), rules, target, target, tip, tip)
 
 
-def review(repo: Path, base: str, head: str, vault: str, rules: list[Rule]) -> Review:
+def review(
+    repo: Path, base: str, head: str, vault: str, rules: list[Rule], *, read_only: bool = False
+) -> Review:
     """Review merging `head` into `base` for the vault at `vault` inside `repo`."""
     base_sha = gitutil.rev_parse(repo, base)
     head_sha = gitutil.rev_parse(repo, head)
@@ -199,14 +201,23 @@ def review(repo: Path, base: str, head: str, vault: str, rules: list[Rule]) -> R
     with tempfile.TemporaryDirectory(prefix="mempr-review-") as tmp:
         root = Path(tmp)
 
+        env = None
+
         def graph_at(treeish: str, name: str, with_rules: bool) -> Graph:
-            path = gitutil.export_tree(repo, treeish, vault, root / name)
+            path = gitutil.export_tree(repo, treeish, vault, root / name, env=env)
             return load(path, rules if with_rules else None)
 
         ancestor = graph_at(ancestor_sha, "ancestor", False)
         target = graph_at(base_sha, "base", True)
         tip = graph_at(head_sha, "head", True)
-        merge = gitutil.merge_tree(repo, base_sha, head_sha)
+        if read_only and ancestor_sha in (base_sha, head_sha):
+            # Reuse the fast-forward result without refreshing any existing loose object.
+            merged = tip if ancestor_sha == base_sha else target
+            return _judge(result, rules, ancestor, target, tip, merged)
+        if read_only:
+            # merge-tree --write-tree creates objects even without a checkout.
+            env = gitutil.review_objects(repo, root / "objects", base_sha, head_sha)
+        merge = gitutil.merge_tree(repo, base_sha, head_sha, env=env)
         if merge.tree is None:
             # Git already refuses this merge.
             result.git_conflicts = [

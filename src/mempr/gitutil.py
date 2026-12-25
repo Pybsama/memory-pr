@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import tarfile
 from dataclasses import dataclass
@@ -13,8 +14,16 @@ class GitError(RuntimeError):
     pass
 
 
-def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+def git(
+    repo: Path,
+    *args: str,
+    check: bool = True,
+    env: dict[str, str] | None = None,
+    input: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, env=env, input=input
+    )
     if check and proc.returncode != 0:
         raise GitError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
     return proc
@@ -42,9 +51,40 @@ class MergeResult:
     conflicts: tuple[str, ...]
 
 
-def merge_tree(repo: Path, base: str, head: str) -> MergeResult:
+def review_objects(repo: Path, directory: Path, base: str, head: str) -> dict[str, str]:
+    """Keep a merge's writes in a temporary object store, including timestamp updates."""
+    # Git can refresh loose objects even in alternate stores. Pack just the history
+    # reachable from the two revisions, without sharing files with the source.
+    pack = directory / "pack"
+    pack.mkdir(parents=True)
+    env = {
+        **os.environ,
+        "GIT_OBJECT_DIRECTORY": str(directory),
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": "",
+    }
+    # Use a file for alternates so paths with the platform path separator work.
+    objects = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    alternates = directory / "info" / "alternates"
+    alternates.parent.mkdir()
+    alternates.write_bytes(os.fsencode(objects.stdout))
+    git(
+        repo,
+        "pack-objects",
+        "--quiet",
+        "--revs",
+        str(pack / "pack"),
+        env=env,
+        input=f"{base}\n{head}\n",
+    )
+    alternates.unlink()
+    return env
+
+
+def merge_tree(
+    repo: Path, base: str, head: str, *, env: dict[str, str] | None = None
+) -> MergeResult:
     """Merge `head` into `base` the way git would, without touching the work tree."""
-    proc = git(repo, "merge-tree", "--write-tree", "--name-only", base, head, check=False)
+    proc = git(repo, "merge-tree", "--write-tree", "--name-only", base, head, check=False, env=env)
     lines = proc.stdout.splitlines()
     if proc.returncode == 0:
         return MergeResult(tree=lines[0], conflicts=())
@@ -60,20 +100,27 @@ def merge_tree(repo: Path, base: str, head: str) -> MergeResult:
     )
 
 
-def has_directory(repo: Path, treeish: str, subdir: str) -> bool:
-    listing = git(repo, "ls-tree", "-d", "--name-only", treeish, "--", subdir).stdout.strip()
+def has_directory(
+    repo: Path, treeish: str, subdir: str, *, env: dict[str, str] | None = None
+) -> bool:
+    listing = git(
+        repo, "ls-tree", "-d", "--name-only", treeish, "--", subdir, env=env
+    ).stdout.strip()
     return bool(listing)
 
 
-def export_tree(repo: Path, treeish: str, subdir: str, dest: Path) -> Path:
+def export_tree(
+    repo: Path, treeish: str, subdir: str, dest: Path, *, env: dict[str, str] | None = None
+) -> Path:
     """Write `subdir` as it is at `treeish` into `dest`; returns the exported vault path."""
     out = dest / subdir
-    if not has_directory(repo, treeish, subdir):
+    if not has_directory(repo, treeish, subdir, env=env):
         out.mkdir(parents=True, exist_ok=True)
         return out
     proc = subprocess.run(
         ["git", "-C", str(repo), "archive", "--format=tar", treeish, subdir],
         capture_output=True,
+        env=env,
     )
     if proc.returncode != 0:
         raise GitError(f"git archive {treeish} failed: {proc.stderr.decode().strip()}")
