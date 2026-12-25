@@ -169,6 +169,18 @@ source links. If GitHub rate-limits unauthenticated requests, set
 `GITHUB_TOKEN` to your own token before retrying. The demos above do not
 need it.
 
+### Check local setup before a review
+
+```sh
+mempr doctor --base origin/main
+mempr --repo ./my-project --vault notes doctor --base main
+```
+
+The command checks Git, the working tree, the vault directory and whether the
+base shares local history with HEAD. It prints a remedy for each failed check.
+Exit code `0` means ready and `2` means a setup problem. It does not fetch,
+open a database or print memory contents.
+
 ### Keep memory values out of CI logs
 
 From this checkout, compare the current branch with a locally available base.

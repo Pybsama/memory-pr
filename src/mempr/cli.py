@@ -257,6 +257,12 @@ def cmd_hook(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from .doctor import diagnose
+
+    return diagnose(_repo(args), args.vault, args.base)
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .serve import run
 
@@ -295,6 +301,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--summary", action="store_true", help="print only the verdict and counts as JSON"
     )
     check.set_defaults(func=cmd_check)
+
+    doctor = sub.add_parser(
+        "doctor", help="check local review prerequisites without making changes"
+    )
+    doctor.add_argument(
+        "--base", default="origin/main", help="base ref to check (default: origin/main)"
+    )
+    doctor.set_defaults(func=cmd_doctor)
 
     demo = sub.add_parser("demo", help="run one scripted memory change in a disposable clone")
     demo.add_argument("--scenario", default="stale-clone", choices=sorted(SCENARIOS))
