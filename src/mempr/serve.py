@@ -22,7 +22,7 @@ from .check import review_vaults
 from .export import graph_dict
 from .rules import Rule, load_rules
 from .search import search
-from .vault import load
+from .vault import load, note_files
 from .web import HttpError, read_json
 
 ASSETS = {
@@ -70,6 +70,25 @@ def snapshot(repo: Path, vault: str, ref: str = "HEAD") -> Iterator[Snapshot]:
         yield Snapshot(path, sha, vault, rules, graph)
 
 
+def _stage_notes(before: Path, after: Path, left: Path, right: Path) -> None:
+    """Stage changed Markdown only, preserving the exact bytes git apply needs."""
+    left.mkdir(parents=True)
+    right.mkdir(parents=True)
+    paths = {note.relative_to(tree) for tree in (before, after) for note in note_files(tree)}
+    for rel in paths:
+        old = (before / rel).read_bytes() if (before / rel).is_file() else None
+        new = (after / rel).read_bytes() if (after / rel).is_file() else None
+        # Relate can normalize CRLF or add a final newline to an untouched note.
+        if old == new or (
+            old is not None and new is not None and old.splitlines() == new.splitlines()
+        ):
+            continue
+        for directory, data in ((left, old), (right, new)):
+            if data is not None:
+                (directory / rel).parent.mkdir(parents=True, exist_ok=True)
+                (directory / rel).write_bytes(data)
+
+
 def _patch(state: Snapshot, body: object) -> dict:
     """Diff only the reviewed notes. Git sees only the two temporary directories."""
     if isinstance(body, dict) and body.get("merged"):
@@ -79,10 +98,7 @@ def _patch(state: Snapshot, body: object) -> dict:
         with tempfile.TemporaryDirectory(prefix="mempr-patch-") as tmp:
             root = Path(tmp)
             # These names supply the two prefixes stripped by git apply. Exclude Relate indexes.
-            for side, notes in [("a", before), ("b", after)]:
-                folder = root / side / state.vault
-                folder.mkdir(parents=True)
-                playground.copy_notes(notes, folder)
+            _stage_notes(before, after, root / "a" / state.vault, root / "b" / state.vault)
             diff = subprocess.run(
                 [
                     "git",

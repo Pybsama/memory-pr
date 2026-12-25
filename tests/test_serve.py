@@ -114,6 +114,19 @@ def test_patch_requires_displayed_revision(request_local):
     assert request_local("/api/patch", body, **{"If-Match": revision})[0] == 422
 
 
+def test_patch_skips_unrelated_line_ending_changes(repo):
+    from mempr.serve import _patch
+
+    note = repo.vault / "Fact/checkout-web--runtime--node-22.md"
+    note.write_bytes(note.read_bytes().replace(b"\n", b"\r\n").rstrip(b"\r\n"))
+    repo.commit("keep CRLF without a final newline")
+    draft = dict(entity="payments-api", predicate="queue", value="redis", agent="dev")
+    with snapshot(repo.path, "memory") as state:
+        patch = _patch(state, {"draft": draft})["patch"]
+    assert "payments-api--queue--redis.md" in patch
+    assert note.name not in patch
+
+
 @pytest.mark.parametrize("blocked", [False, True], ids=["supersession", "contradiction"])
 def test_patch_matches_check_in_another_clone(
     request_local, repo, tmp_path, monkeypatch, capsys, blocked
