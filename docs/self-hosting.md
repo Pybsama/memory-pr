@@ -61,6 +61,7 @@ The container runs as UID 10001 with a read-only checkout, a read-only root and 
 | `GET /api/recall?entity=orchid` | Current facts and their sources |
 | `GET /api/search?q=sqlite` | Keyword and connected results |
 | `POST /api/review` | Disposable review with verdict, findings and Markdown |
+| `POST /api/patch` | The patch text, base revision, vault, blocked flag and problem count for one draft |
 
 ```sh
 curl -fsS http://127.0.0.1:8619/api/review \
@@ -69,6 +70,24 @@ curl -fsS http://127.0.0.1:8619/api/review \
 ```
 
 A blocked review is a successful HTTP response with `blocked: true`. Send the full revision in the optional `If-Match` header to reject outdated previews with HTTP 412. Request bodies are limited to 16 KiB.
+
+### Download a reviewed patch
+
+After **Run review**, choose **Download Git patch**. To replace a fact, enter its ID
+in **Supersedes**. A conflicting proposal can be downloaded for repair. The button,
+filename and patch header identify blocked proposals. Resolve the findings and run
+`mempr check` again before merging.
+
+Open **Inspect and apply on a separate branch** for commands using the displayed
+commit and vault. Inspect the file first. In a clean clone, create a branch from
+that commit, use `git apply --check --index` on the patch, then `git apply --index`
+and commit the staged notes. Run the displayed check against the original base.
+
+The patch endpoint accepts the same draft as the preview, without earlier merged
+drafts. Send the full displayed SHA in `If-Match`. A missing header returns HTTP 428.
+On HTTP 412 reload the page and review on the new snapshot. The service recreates
+the review in temporary storage and discards it after the response. Only the
+downloaded file persists. Treat it as private vault content.
 
 **Trust boundary.** Anyone who can connect can read the vault. There is no login or TLS. Use a private machine and a trusted repository, including trusted Cypher rules. Keep the host port on loopback. The wildcard bind is for the container only. Do not expose the server on a shared network or use it to execute untrusted rules. The local service does not enable remote scans, GitHub dispatch, arbitrary queries or external audit logging.
 

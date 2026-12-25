@@ -2,11 +2,14 @@
 
 import http.client
 import json
+import socket
+import subprocess
 import threading
 
 import pytest
 
 from mempr import gitutil
+from mempr.cli import main
 from mempr.rules import RuleConfigError
 from mempr.serve import make_server, snapshot
 
@@ -100,3 +103,66 @@ def test_previews_are_disposable(request_local):
         status, review = call("/api/review", body)
         assert status == 200 and review["blocked"] is blocked
     assert call("/api/search?q=mysql")[1]["hits"] == []
+
+
+def test_patch_requires_displayed_revision(request_local):
+    revision = request_local("/api/health")[1]["revision"]
+    assert request_local("/api/patch", "{}")[0] == 428
+    code, error = request_local("/api/patch", "{}", **{"If-Match": "old"})
+    assert code == 412 and "reload" in error["error"] and "patch" not in error
+    body = json.dumps({"merged": [{}], "draft": {}})
+    assert request_local("/api/patch", body, **{"If-Match": revision})[0] == 422
+
+
+@pytest.mark.parametrize("blocked", [False, True], ids=["supersession", "contradiction"])
+def test_patch_matches_check_in_another_clone(
+    request_local, repo, tmp_path, monkeypatch, capsys, blocked
+):
+    outbound = []
+    connect = socket.socket.connect
+
+    def local_only(sock, address):
+        if address[0] != "127.0.0.1":
+            outbound.append(address)
+            raise AssertionError("non-local connection")
+        return connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", local_only)
+    revision = repo.git("rev-parse", "HEAD")
+    draft = dict(
+        entity="payments-api",
+        predicate="database",
+        value="mysql",
+        agent="dev",
+        source="docs/payments-api.md",
+    )
+    if not blocked:
+        draft["supersedes"] = ["payments-api--database--postgres-15"]
+        draft["retract"] = ["payments-api--migration-tool--pg-migrate"]
+    body = json.dumps({"draft": draft})
+    headers = {"If-Match": revision}
+    status, preview = request_local("/api/review", body, **headers)
+    assert status == 200 and preview["blocked"] is blocked
+    status, data = request_local("/api/patch", body, **headers)
+    assert status == 200 and not outbound
+    assert data["revision"] == revision and data["blocked"] is blocked
+    assert ("BLOCKED" if blocked else "PASSED") in data["patch"].splitlines()[0]
+
+    clone = tmp_path / "review"
+    repo.git("clone", "-q", "--no-local", ".", str(clone))
+    patch = data["patch"].encode()
+
+    def git(*args, **kwargs):
+        return subprocess.run(["git", *args], cwd=clone, check=True, capture_output=True, **kwargs)
+
+    git("switch", "-c", "proposal", revision)
+    git("apply", "--check", "--index", "-", input=patch)
+    git("apply", "--index", "-", input=patch)
+    paths = git("diff", "--cached", "--name-only").stdout.decode().splitlines()
+    assert paths and all(p.startswith("memory/") and p.endswith(".md") for p in paths)
+    assert not {"memory/index.md", "memory/log.md"}.intersection(paths)
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "proposal")
+    assert main(["--repo", str(clone), "check", "--base", revision, "--summary"]) == int(blocked)
+    verdict = json.loads(capsys.readouterr().out)
+    assert verdict["blocked"] is blocked
+    assert verdict["problems"] == preview["problems"] == data["problems"]

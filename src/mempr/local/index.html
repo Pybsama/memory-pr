@@ -57,8 +57,21 @@
           >Source path<input name="source" required maxlength="200" placeholder="docs/design.md"
         /></label>
         <label>Agent<input name="agent" required value="local" /></label>
+        <label
+          >Supersedes (optional)<input name="supersedes" placeholder="fact-id, another-fact-id"
+        /></label>
         <button id="submit">Run review</button>
         <output id="verdict" role="status"></output>
+        <div id="patch-panel" hidden>
+          <p id="patch-meta"></p>
+          <button type="button" id="download-patch">Download Git patch</button>
+          <p id="patch-status" role="status"></p>
+          <details>
+            <summary>Inspect and apply on a separate branch</summary>
+            <p>From a clean clone, inspect the patch and run these commands. Resolve any blocking findings before merging.</p>
+            <pre id="patch-steps"></pre>
+          </details>
+        </div>
         <pre id="findings"></pre>
       </form>
     </dialog>

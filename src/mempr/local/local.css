@@ -225,6 +225,16 @@ output.blocked {
   border-radius: 8px;
   margin-bottom: 12px;
 }
+#patch-panel {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+#patch-panel summary {
+  cursor: pointer;
+}
+#download-patch.blocked {
+  background: #a33621;
+}
 pre {
   white-space: pre-wrap;
   font-size: 13px;

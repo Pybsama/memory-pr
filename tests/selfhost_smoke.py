@@ -108,7 +108,14 @@ def browser_check(url):
             page.fill(f'[name="{key}"]', value)
         page.click("#submit")
         expect(page.locator("#verdict")).to_contain_text("Blocked")
+        download = page.locator("#download-patch")
+        expect(download).to_contain_text("blocked")
+        with page.expect_download() as event:
+            download.click()
+        assert "blocked" in event.value.suggested_filename
+        assert b"BLOCKED" in event.value.path().read_bytes()
         page.fill('[name="predicate"]', "owner")
+        expect(download).to_be_hidden()
         page.click("#submit")
         expect(page.locator("#verdict")).to_contain_text("Passed")
         page.click("#close")

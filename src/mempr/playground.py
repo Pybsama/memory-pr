@@ -12,6 +12,8 @@ import re
 import shutil
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -127,7 +129,7 @@ def apply(vault: Path, draft: dict[str, Any]) -> None:
         memory.retract(vault, fact)
 
 
-def _copy(source: Path, target: Path) -> Path:
+def copy_notes(source: Path, target: Path) -> Path:
     for note in note_files(source):
         to = target / note.relative_to(source)
         to.parent.mkdir(parents=True, exist_ok=True)
@@ -135,11 +137,9 @@ def _copy(source: Path, target: Path) -> Path:
     return target
 
 
-def review_request(body: Any, vault: Path, rules: list[Rule]) -> dict[str, Any]:
-    """Review `body["draft"]` against `vault` with `body["merged"]` applied first.
-
-    Raises BadDraft for a request that is not well formed or names a fact that is not there.
-    """
+@contextmanager
+def draft_vaults(body: Any, vault: Path) -> Iterator[tuple[Path, Path]]:
+    """Yield disposable copies of the base and the proposed Markdown vault."""
     if not isinstance(body, dict):
         raise BadDraft("the body must be a JSON object with a draft")
     merged = body.get("merged", [])
@@ -147,18 +147,27 @@ def review_request(body: Any, vault: Path, rules: list[Rule]) -> dict[str, Any]:
         raise BadDraft(f"merged must be a list of at most {MAX_MERGED} drafts")
     merged = [clean(d) for d in merged]
     draft = clean(body.get("draft"))
-    started = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="mempr-playground-") as tmp:
-        before = _copy(vault, Path(tmp) / "before")
+        before = copy_notes(vault, Path(tmp) / "before")
         try:
             for earlier in merged:
                 apply(before, earlier)
-            after = _copy(before, Path(tmp) / "after")
+            after = copy_notes(before, Path(tmp) / "after")
             apply(after, draft)
         except (KeyError, ValueError) as error:
             raise BadDraft(
                 str(error.args[0]) if error.args else "the draft cannot be applied"
             ) from error
+        yield before, after
+
+
+def review_request(body: Any, vault: Path, rules: list[Rule]) -> dict[str, Any]:
+    """Review `body["draft"]` against `vault` with `body["merged"]` applied first.
+
+    Raises BadDraft for a request that is not well formed or names a fact that is not there.
+    """
+    started = time.perf_counter()
+    with draft_vaults(body, vault) as (before, after):
         result = review_vaults(before, after, rules, base="memory", head="draft")
     return {
         "blocked": result.blocked,

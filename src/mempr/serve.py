@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -16,6 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import agentapi, gitutil, playground
+from .check import review_vaults
 from .export import graph_dict
 from .rules import Rule, load_rules
 from .search import search
@@ -67,6 +70,58 @@ def snapshot(repo: Path, vault: str, ref: str = "HEAD") -> Iterator[Snapshot]:
         yield Snapshot(path, sha, vault, rules, graph)
 
 
+def _patch(state: Snapshot, body: object) -> dict:
+    """Diff only the reviewed notes. Git sees only the two temporary directories."""
+    if isinstance(body, dict) and body.get("merged"):
+        raise playground.BadDraft("patches must start at the displayed revision")
+    with playground.draft_vaults(body, state.directory) as (before, after):
+        review = review_vaults(before, after, state.rules)
+        with tempfile.TemporaryDirectory(prefix="mempr-patch-") as tmp:
+            root = Path(tmp)
+            # These names supply the two prefixes stripped by git apply. Exclude Relate indexes.
+            for side, notes in [("a", before), ("b", after)]:
+                folder = root / side / state.vault
+                folder.mkdir(parents=True)
+                playground.copy_notes(notes, folder)
+            diff = subprocess.run(
+                [
+                    "git",
+                    "diff",
+                    "--no-index",
+                    "--no-prefix",
+                    "--no-renames",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--",
+                    "a",
+                    "b",
+                ],
+                cwd=root,
+                capture_output=True,
+                env={
+                    "PATH": os.environ["PATH"],
+                    "HOME": tmp,
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_ATTR_NOSYSTEM": "1",
+                    "GIT_CEILING_DIRECTORIES": str(root.parent),
+                },
+            )
+    if diff.returncode == 0:
+        raise playground.BadDraft("this draft makes no Markdown changes")
+    if diff.returncode != 1 or not diff.stdout:
+        raise gitutil.GitError("could not generate the patch")
+    verdict = "BLOCKED" if review.blocked else "PASSED"
+    header = (
+        f"# memory-pr {verdict} against {state.revision}\n# Run mempr check before merging.\n\n"
+    )
+    return {
+        "patch": header + diff.stdout.decode("utf-8"),
+        "blocked": review.blocked,
+        "problems": review.problem_count,
+    }
+
+
 def make_server(state: Snapshot, host: str, port: int) -> ThreadingHTTPServer:
     # Relate's Markdown context temporarily sets a process-wide environment variable.
     engine = threading.Lock()
@@ -109,15 +164,20 @@ def make_server(state: Snapshot, host: str, port: int) -> ThreadingHTTPServer:
             url = urlsplit(self.path)
             path = url.path
             if self.command == "POST":
-                if path != "/api/review":
+                if path not in ("/api/review", "/api/patch"):
                     raise HttpError(404, "unknown endpoint")
                 if self.headers.get_content_type() != "application/json":
                     raise HttpError(415, "send application/json")
+                if path == "/api/patch" and "If-Match" not in self.headers:
+                    raise HttpError(428, "send the displayed revision in If-Match")
                 if self.headers.get("If-Match", state.revision) != state.revision:
                     raise HttpError(412, "revision changed, reload the page")
                 body = read_json(self.headers, self.rfile)
                 with engine:
-                    result = playground.review_request(body, state.directory, state.rules)
+                    if path == "/api/patch":
+                        result = _patch(state, body)
+                    else:
+                        result = playground.review_request(body, state.directory, state.rules)
                 return self.respond(200, {**result, **info})
             if path in ASSETS:
                 name, mime = ASSETS[path]
