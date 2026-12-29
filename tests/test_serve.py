@@ -2,9 +2,12 @@
 
 import http.client
 import json
+import signal
 import socket
 import subprocess
+import sys
 import threading
+import time
 
 import pytest
 
@@ -179,3 +182,202 @@ def test_patch_matches_check_in_another_clone(
     verdict = json.loads(capsys.readouterr().out)
     assert verdict["blocked"] is blocked
     assert verdict["problems"] == preview["problems"] == data["problems"]
+
+
+def test_reload_retains_reader_and_rejects_extra_snapshot(repo):
+    from mempr.serve import SnapshotManager
+
+    manager = SnapshotManager(snapshot(repo.path, "memory"))
+    try:
+        first = repo.git("rev-parse", "HEAD")
+        with manager.read() as held:
+            assert held.revision == first
+            repo.add("cache", "engine", "redis")
+            repo.commit("new memory")
+            second = repo.git("rev-parse", "HEAD")
+            assert manager.reload(snapshot(repo.path, "memory"))
+            with manager.read() as current:
+                assert current.revision == second
+                assert current.directory != held.directory
+                assert held.directory.exists()
+                assert manager.readiness()["ok"]
+                repo.add("cache2", "engine", "sqlite")
+                repo.commit("next memory")
+                assert not manager.reload(snapshot(repo.path, "memory"))
+                assert manager.readiness()["last_reload"] == "busy"
+            assert held.directory.exists()
+        assert not held.directory.exists()
+        assert manager.reload(snapshot(repo.path, "memory"))
+        assert not current.directory.exists()
+        with manager.read() as active:
+            directory = active.directory
+            assert active.revision == repo.git("rev-parse", "HEAD")
+        assert manager.reload(snapshot(repo.path, "memory"))
+        assert manager.readiness()["last_reload"] == "unchanged"
+        assert directory.exists()
+    finally:
+        manager.close()
+    assert not directory.exists()
+
+
+def test_reload_http_health_readiness_and_recovery(repo):
+    from mempr.serve import SnapshotManager
+
+    manager = SnapshotManager(snapshot(repo.path, "memory"))
+    with make_server(manager, "127.0.0.1", 0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def call(path):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=15)
+            try:
+                conn.request("GET", path)
+                response = conn.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                conn.close()
+
+        try:
+            first = repo.git("rev-parse", "HEAD")
+            assert call("/api/ready")[1]["revision"] == first
+            (repo.path / "memory-rules.yaml").write_text("not a list")
+            repo.commit("invalid rules")
+            assert not manager.reload(snapshot(repo.path, "memory"))
+            status, readiness = call("/api/ready")
+            assert status == 503
+            assert readiness == {
+                "ok": False,
+                "revision": first,
+                "last_reload": "failed",
+                "serving_previous": True,
+            }
+            assert call("/api/health")[0] == 200
+            assert call("/api/graph")[1]["revision"] == first
+            (repo.path / "memory-rules.yaml").unlink()
+            repo.add("cache", "engine", "redis")
+            repo.commit("recover")
+            second = repo.git("rev-parse", "HEAD")
+            assert manager.reload(snapshot(repo.path, "memory"))
+            assert call("/api/ready")[0] == 200
+            assert call("/api/health")[1]["revision"] == second
+            assert call("/api/graph")[1]["revision"] == second
+            assert call("/api/search?q=redis")[1]["revision"] == second
+        finally:
+            server.shutdown()
+            thread.join()
+    manager.close()
+
+
+def test_reload_does_not_change_in_flight_http_request(repo, monkeypatch):
+    from mempr import serve
+
+    reached_body = threading.Event()
+    release_body = threading.Event()
+    original_read = serve.read_json
+
+    def pause_read(*args):
+        reached_body.set()
+        if not release_body.wait(15):
+            raise AssertionError("request was not released")
+        return original_read(*args)
+
+    monkeypatch.setattr(serve, "read_json", pause_read)
+    manager = serve.SnapshotManager(serve.snapshot(repo.path, "memory"))
+    with make_server(manager, "127.0.0.1", 0) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        first = repo.git("rev-parse", "HEAD")
+        with manager.read() as old:
+            old_path = old.directory
+        response = []
+
+        def request(path, body=None, **headers):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=20)
+            try:
+                conn.request("GET" if body is None else "POST", path, body, headers)
+                reply = conn.getresponse()
+                return reply.status, json.loads(reply.read())
+            finally:
+                conn.close()
+
+        body = json.dumps(
+            {"draft": dict(entity="payments-api", predicate="queue", value="redis", agent="dev")}
+        )
+        headers = {"Content-Type": "application/json", "If-Match": first}
+        client = threading.Thread(
+            target=lambda: response.append(request("/api/review", body, **headers)),
+            daemon=True,
+        )
+        client.start()
+        try:
+            assert reached_body.wait(15)
+            repo.add("cache", "engine", "sqlite")
+            repo.commit("new memory")
+            second = repo.git("rev-parse", "HEAD")
+            assert manager.reload(serve.snapshot(repo.path, "memory"))
+            assert old_path.exists()
+            assert request("/api/graph")[1]["revision"] == second
+            assert request("/api/patch", body, **headers)[0] == 412
+        finally:
+            release_body.set()
+            client.join(20)
+            server.shutdown()
+            worker.join()
+    try:
+        assert response and response[0][0] == 200
+        assert response[0][1]["revision"] == first
+        assert not old_path.exists()
+    finally:
+        manager.close()
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="Unix signal support required")
+def test_serve_cli_reloads_on_sighup(repo, tmp_path):
+    first = repo.git("rev-parse", "HEAD")
+    with (tmp_path / "server.log").open("w+") as log:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "mempr.cli", "--repo", str(repo.path), "serve", "--port", "0"],
+            stdout=log,
+            stderr=log,
+        )
+        try:
+            deadline = time.monotonic() + 30
+            port = None
+            while time.monotonic() < deadline:
+                log.seek(0)
+                for line in log.read().splitlines():
+                    if line.startswith("Serving "):
+                        port = int(line.rsplit(":", 1)[-1])
+                        break
+                if port is not None:
+                    break
+                assert proc.poll() is None
+                time.sleep(0.1)
+            assert port is not None
+
+            def ready():
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    conn.request("GET", "/api/ready")
+                    reply = conn.getresponse()
+                    return reply.status, json.loads(reply.read())
+                finally:
+                    conn.close()
+
+            assert ready()[1]["revision"] == first
+            repo.add("cache", "engine", "redis")
+            repo.commit("new local revision")
+            second = repo.git("rev-parse", "HEAD")
+            proc.send_signal(signal.SIGHUP)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                status, data = ready()
+                if data["revision"] == second:
+                    break
+                time.sleep(0.1)
+            assert status == 200
+            assert data["revision"] == second
+            assert data["last_reload"] == "reloaded"
+        finally:
+            proc.terminate()
+            proc.wait(timeout=20)
