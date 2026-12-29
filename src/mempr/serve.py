@@ -10,7 +10,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata, resources
@@ -66,8 +66,91 @@ def snapshot(repo: Path, vault: str, ref: str = "HEAD") -> Iterator[Snapshot]:
         path = gitutil.export_tree(repo, sha, vault, Path(tmp))
         if not path.is_dir():
             raise ValueError("vault missing from Git archive, check export-ignore attributes")
-        graph = graph_dict(load(path), {})
+        loaded = load(path, rules)
+        if loaded.issues:
+            raise ValueError("snapshot contains invalid Markdown notes")
+        graph = graph_dict(loaded, {})
         yield Snapshot(path, sha, vault, rules, graph)
+
+
+@dataclass
+class _Entry:
+    state: Snapshot
+    context: AbstractContextManager[Snapshot]
+    readers: int = 0
+
+
+class SnapshotManager:
+    """Own snapshots, retaining at most one previous generation for active readers."""
+
+    def __init__(self, initial: AbstractContextManager[Snapshot]):
+        self._lock = threading.Lock()
+        self._reload_lock = threading.Lock()
+        self.engine = threading.Lock()
+        self._current = _Entry(initial.__enter__(), initial)
+        self._retired: _Entry | None = None
+        self._outcome = "initial"
+
+    @contextmanager
+    def read(self) -> Iterator[Snapshot]:
+        with self._lock:
+            entry = self._current
+            entry.readers += 1
+        try:
+            yield entry.state
+        finally:
+            with self._lock:
+                entry.readers -= 1
+                if entry is self._retired and not entry.readers:
+                    entry.context.__exit__(None, None, None)
+                    self._retired = None
+
+    def reload(self, candidate: AbstractContextManager[Snapshot]) -> bool:
+        # Serialize reload attempts and Relate contexts, but not non-engine reads.
+        with self._reload_lock:
+            with self._lock:
+                if self._retired is not None:
+                    self._outcome = "busy"
+                    return False
+            try:
+                with self.engine:
+                    new = candidate.__enter__()
+            except Exception:
+                # Preserve the live snapshot; error details might contain private paths.
+                with self._lock:
+                    self._outcome = "failed"
+                return False
+            with self._lock:
+                old = self._current
+                if new.revision == old.state.revision:
+                    candidate.__exit__(None, None, None)
+                    self._outcome = "unchanged"
+                    return True
+                self._current = _Entry(new, candidate)
+                self._outcome = "reloaded"
+                if old.readers:
+                    self._retired = old
+                else:
+                    old.context.__exit__(None, None, None)
+            return True
+
+    def readiness(self) -> dict:
+        with self._lock:
+            stale = self._outcome in ("failed", "busy")
+            return {
+                "ok": not stale,
+                "revision": self._current.state.revision,
+                "last_reload": self._outcome,
+                "serving_previous": stale,
+            }
+
+    def close(self) -> None:
+        """Called only after the server joins its request threads."""
+        with self._reload_lock, self._lock:
+            if self._retired is not None:
+                self._retired.context.__exit__(None, None, None)
+                self._retired = None
+            self._current.context.__exit__(None, None, None)
 
 
 def _stage_notes(before: Path, after: Path, left: Path, right: Path) -> None:
@@ -138,17 +221,10 @@ def _patch(state: Snapshot, body: object) -> dict:
     }
 
 
-def make_server(state: Snapshot, host: str, port: int) -> ThreadingHTTPServer:
+def make_server(state: Snapshot | SnapshotManager, host: str, port: int) -> ThreadingHTTPServer:
     # Relate's Markdown context temporarily sets a process-wide environment variable.
-    engine = threading.Lock()
-    info = {"revision": state.revision, "vault": state.vault}
-    health = dict(
-        info,
-        ok=True,
-        relate=metadata.version("relate-db"),
-        notes=len(state.graph["nodes"]),
-        facts=sum(n["label"] == "Fact" for n in state.graph["nodes"]),
-    )
+    manager = state if isinstance(state, SnapshotManager) else SnapshotManager(nullcontext(state))
+    engine = manager.engine
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
@@ -171,6 +247,11 @@ def make_server(state: Snapshot, host: str, port: int) -> ThreadingHTTPServer:
             self.wfile.write(data)
 
         def dispatch(self):
+            with manager.read() as state:
+                self.dispatch_snapshot(state)
+
+        def dispatch_snapshot(self, state):
+            info = {"revision": state.revision, "vault": state.vault}
             authority = self.headers.get("Host", "")
             if (
                 authority.split(":")[0] not in ("127.0.0.1", "localhost")
@@ -203,7 +284,19 @@ def make_server(state: Snapshot, host: str, port: int) -> ThreadingHTTPServer:
                     mime,
                 )
             if path == "/api/health":
-                return self.respond(200, health)
+                return self.respond(
+                    200,
+                    dict(
+                        info,
+                        ok=True,
+                        relate=metadata.version("relate-db"),
+                        notes=len(state.graph["nodes"]),
+                        facts=sum(n["label"] == "Fact" for n in state.graph["nodes"]),
+                    ),
+                )
+            if path == "/api/ready":
+                readiness = manager.readiness()
+                return self.respond(200 if readiness["ok"] else 503, readiness)
             if path == "/api/graph":
                 return self.respond(200, {**state.graph, **info})
             params = parse_qs(url.query)
@@ -235,6 +328,18 @@ def make_server(state: Snapshot, host: str, port: int) -> ThreadingHTTPServer:
     class Server(ThreadingHTTPServer):
         daemon_threads = False  # finish active requests before snapshot cleanup
 
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.reload_requested = False
+
+        def service_actions(self):
+            if self.reload_requested:
+                self.reload_requested = False
+                self.reload_snapshot()
+
+        def reload_snapshot(self):
+            pass
+
     return Server((host, port), Handler)
 
 
@@ -247,20 +352,35 @@ def run(args) -> int:
         raise KeyboardInterrupt
 
     previous = signal.signal(signal.SIGTERM, stop)
+    previous_hup = None
+    manager = None
     try:
-        with snapshot(Path(args.repo).resolve(), args.vault, args.ref) as state:
-            with make_server(state, args.host, args.port) as server:
+        repo = Path(args.repo).resolve()
+        manager = SnapshotManager(snapshot(repo, args.vault, args.ref))
+        with make_server(manager, args.host, args.port) as server:
+            server.reload_snapshot = lambda: manager.reload(snapshot(repo, args.vault, args.ref))
+            if hasattr(signal, "SIGHUP"):
+
+                def request_reload(*_):
+                    server.reload_requested = True
+
+                previous_hup = signal.signal(signal.SIGHUP, request_reload)
+            with manager.read() as state:
                 print(
                     f"Serving {state.vault} at {state.revision[:12]} on "
                     f"http://{args.host}:{server.server_port}",
                     flush=True,
                 )
-                server.serve_forever()
+            server.serve_forever()
     except KeyboardInterrupt:
         return 0
     except (ValueError, OSError, gitutil.GitError) as exc:
         print(f"mempr serve: {exc}", file=sys.stderr)
         return 2
     finally:
+        if previous_hup is not None:
+            signal.signal(signal.SIGHUP, previous_hup)
         signal.signal(signal.SIGTERM, previous)
+        if manager is not None:
+            manager.close()
     return 0

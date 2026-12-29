@@ -32,7 +32,7 @@ git commit -m "Record the database used by orchid"
 mempr serve
 ```
 
-The server resolves the selected ref once at startup. It reads root-level `memory-rules.yaml` when present, using the same commit as the notes. Dirty working files are ignored. Only regular files are supported in the vault. Keep the vault in the Git archive. Restart after committing changes and reload the page to pick up the new revision. Use `--port 0` to select a free port. Ctrl+C stops the server and releases its temporary snapshot.
+The server resolves the selected ref once at startup. It reads root-level `memory-rules.yaml` when present, using the same commit as the notes. Dirty working files are ignored. Only regular files are supported in the vault. Keep the vault in the Git archive. After updating the local checkout, send SIGHUP to the running service on Unix (`kill -HUP <pid>`); on Windows, restart it. A pinned SHA stays pinned. Reload the page to pick up the new revision. No Git fetch occurs. A failed reload keeps the last good snapshot; restore the selected local ref to a known good commit and signal again. Check `/api/ready` for the outcome. At most two snapshot directories are retained, and reloads return `busy` if an earlier retired snapshot is still in use. Use `--port 0` to select a free port. Ctrl+C stops the server and releases its temporary snapshot.
 
 ## Run with Docker Compose
 
@@ -48,7 +48,7 @@ curl -fsS http://127.0.0.1:8619/api/health
 docker compose down
 ```
 
-Use `docker compose up --no-build --pull never` with an already built `memory-pr:local` image. Recreate the container when changing the environment. Restart it to read a new local commit. The service neither pulls Git changes nor downloads dependencies at runtime.
+Use `docker compose up --no-build --pull never` with an already built `memory-pr:local` image. Recreate the container when changing the environment. Signal the service with `docker compose kill -s HUP` to reread its local ref, or restart it. The service neither pulls Git changes nor downloads dependencies at runtime.
 
 The container runs as UID 10001 with a read-only checkout, a read-only root and a 256 MiB temporary filesystem. If that user cannot read the clone, use a dedicated readable copy or run the wheel under your own account. Do not expose credentials in the clone. Linked worktrees whose Git directory lives outside the mount are unsupported. Larger vaults can require more temporary space.
 
@@ -56,7 +56,8 @@ The container runs as UID 10001 with a read-only checkout, a read-only root and 
 
 | Request | Response |
 | --- | --- |
-| `GET /api/health` | Active revision, vault, Relate version and graph counts |
+| `GET /api/health` | Process liveness, active revision, vault, Relate version and graph counts |
+| `GET /api/ready` | Active revision, last reload outcome and serving-previous status; HTTP 503 on failed or busy reload |
 | `GET /api/graph` | Nodes, properties and typed relationships |
 | `GET /api/recall?entity=orchid` | Current facts and their sources |
 | `GET /api/search?q=sqlite` | Keyword and connected results |
