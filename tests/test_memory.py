@@ -228,6 +228,38 @@ def test_rules_are_read_from_the_base_branch(repo, capsys):
     assert "Contradicts a fact already in memory" in capsys.readouterr().out
 
 
+def _add_runtime_cli(repo, capsys, value, *links):
+    add = ["--repo", str(repo.path), "add-fact", "--entity", "service", "--predicate", "runtime"]
+    source = ["--agent", "scout", "--source", "service.conf"]
+    assert main([*add, *source, "--value", value, *links]) == 0
+    return capsys.readouterr().out.strip()
+
+
+def test_cli_can_explain_and_retract_the_id_printed_by_add_fact(repo, capsys):
+    args = ["--repo", str(repo.path)]
+    printed = _add_runtime_cli(repo, capsys, "python-3.11")
+    assert printed == "Fact/service--runtime--python-3-11"
+
+    assert main([*args, "explain", printed, "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["fact"] == "service--runtime--python-3-11"
+    assert result["detail"]["status"] == "active"
+
+    assert main([*args, "retract", printed]) == 0
+    assert capsys.readouterr().out.strip() == f"retracted {printed}"
+    assert recall(repo.vault, "service") == []
+
+
+@pytest.mark.parametrize(
+    ("flag", "link"), [("--supersedes", "supersedes"), ("--derived-from", "derived_from")]
+)
+def test_cli_can_link_to_the_id_printed_by_add_fact(repo, capsys, flag, link):
+    printed = _add_runtime_cli(repo, capsys, "python-3.11")
+    _add_runtime_cli(repo, capsys, "python-3.12", flag, printed)
+    detail = memory.explain_fact(repo.vault, "service--runtime--python-3-12")
+    assert [item["fact"] for item in detail[link]] == ["service--runtime--python-3-11"]
+
+
 def test_explain_known_fact_matches_helper_and_respects_vault(repo, tmp_path, capsys):
     fact_id = "payments-api--database--postgres-15"
     custom = repo.path / "alt-memory"
