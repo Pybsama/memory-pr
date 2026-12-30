@@ -24,6 +24,11 @@ def _vault(args: argparse.Namespace) -> Path:
     return _repo(args) / args.vault
 
 
+def _fact_id(value: str) -> str:
+    """Accept both a bare fact name and the graph ID printed by add-fact."""
+    return value.removeprefix("Fact/")
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     # Rules come from the base branch, so a pull request cannot switch off its own review.
     try:
@@ -321,7 +326,8 @@ def build_parser() -> argparse.ArgumentParser:
     explain = sub.add_parser(
         "explain", help="show a fact's status, sources, and direct dependencies"
     )
-    explain.add_argument("fact", metavar="FACT_ID")
+    fact_help = "fact name or Fact/<name> as printed by add-fact"
+    explain.add_argument("fact", metavar="FACT_ID", type=_fact_id, help=fact_help)
     explain.add_argument("--json", dest="as_json", action="store_true")
     explain.set_defaults(func=cmd_explain)
 
@@ -332,13 +338,15 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--agent", required=True)
     add.add_argument("--source", required=True)
     add.add_argument("--statement", default="")
-    add.add_argument("--supersedes", action="append", metavar="FACT")
-    add.add_argument("--derived-from", action="append", metavar="FACT")
+    add.add_argument("--supersedes", action="append", metavar="FACT", type=_fact_id, help=fact_help)
+    add.add_argument(
+        "--derived-from", action="append", metavar="FACT", type=_fact_id, help=fact_help
+    )
     add.add_argument("--preserve-value", action="store_true", help="copy the ancestor's value")
     add.set_defaults(func=cmd_add)
 
     retract = sub.add_parser("retract", help="mark a fact as retracted")
-    retract.add_argument("fact")
+    retract.add_argument("fact", type=_fact_id, help=fact_help)
     retract.set_defaults(func=cmd_retract)
     export.add_parser(sub)
 
