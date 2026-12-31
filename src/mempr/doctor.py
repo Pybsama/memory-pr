@@ -50,7 +50,10 @@ def diagnose(repo: Path, vault: str, base: str) -> int:
     report("repo", checkout, "Git working tree", "Use --repo to select a local Git checkout.")
 
     path = repo / vault
-    readable = path.is_dir() and os.access(path, os.R_OK | os.X_OK)
+    try:
+        readable = path.is_dir() and os.access(path, os.R_OK | os.X_OK)
+    except OSError:
+        readable = False
     report(
         "vault", readable, "Readable vault directory", "Use --vault to select an existing folder."
     )

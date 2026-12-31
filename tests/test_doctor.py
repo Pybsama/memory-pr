@@ -1,6 +1,7 @@
 """Setup checks run against local, disposable repositories."""
 
 import subprocess
+from unittest.mock import patch
 
 from mempr.cli import main
 
@@ -51,6 +52,15 @@ def test_missing_vault_does_not_mask_a_valid_base(repo, capsys):
     out = capsys.readouterr().out
     assert "FAIL vault" in out and "--vault" in out and "PASS base" in out
     assert not (repo.path / "absent").exists()
+
+
+def test_inaccessible_vault_does_not_hide_base_or_print_path(repo, capsys):
+    args = ["--repo", str(repo.path), "--vault", "private-vault", "doctor", "--base", "HEAD"]
+    with patch("pathlib.Path.is_dir", side_effect=PermissionError("private-vault")):
+        assert main(args) == 2
+    out, err = capsys.readouterr()
+    assert "FAIL vault" in out and "--vault" in out and "PASS base" in out
+    assert "private-vault" not in out and err == ""
 
 
 def test_outside_git_and_missing_git_have_remedies(tmp_path, capsys, monkeypatch):
