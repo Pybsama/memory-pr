@@ -46,6 +46,24 @@ path of the repository that holds `memory/`:
 With `mempr` already installed, the command is `mempr --repo /absolute/path/to/your/repo mcp`
 (Claude Code: `claude mcp add memory -- mempr --repo "$PWD" mcp`).
 
+### Read-only clients
+
+For a mounted vault, append `"--read-only"` after `"mcp"` in the client's
+`args` list. For example, to read a checked-out repository and review
+proposals against its local `main` branch, run
+
+```sh
+mempr --repo /absolute/path/to/your/repo mcp --read-only --base main
+```
+
+The server offers `recall`, `search`, `explain_fact`, `query` and `review`.
+It does not register `propose_fact` or `retract_fact`. Reads still use the
+working tree unless you specify `--read-ref` or pass a tool-level `ref`.
+Review uses temporary storage for Git merge objects. The referenced revisions
+must be available locally. No remote credentials are needed.
+
+### Default tools
+
 | Tool | What the agent gets |
 | --- | --- |
 | `recall` | The current facts about an entity, each with its sources and authors. For an entity the memory does not know, the answer is "Nothing known ... Do not guess", not an empty list to fill in. |

@@ -23,9 +23,18 @@ TOOL = "payments-api--migration-tool--pg-migrate"
 class Agent:
     """Runs one MCP session per call batch against the repo's server."""
 
-    def __init__(self, repo, env: dict[str, str] | None = None, *, read_ref: str | None = None):
+    def __init__(
+        self,
+        repo,
+        env: dict[str, str] | None = None,
+        *,
+        read_ref: str | None = None,
+        read_only: bool = False,
+    ):
         self.repo = repo
         args = ["-m", "mempr.cli", "--repo", str(repo.path), "mcp", "--base", "main"]
+        if read_only:
+            args.append("--read-only")
         if read_ref is not None:
             args.extend(["--read-ref", read_ref])
         self.params = StdioServerParameters(
@@ -587,3 +596,70 @@ def test_pull_request_goes_to_the_fetch_repository_with_a_fork_as_head(repo):
     )
     repo.git("remote", "add", "local", "../somewhere.git")
     assert _pull_request_target(repo.path, "local", "agent/x") == (None, "agent/x")
+
+
+def test_read_only_mcp_has_no_write_tools_and_leaves_git_untouched(repo):
+    # The two branches diverge so review really needs to construct a new tree.
+    repo.branch("agent/feature")
+    repo.add("ledger", "queue", "kafka")
+    repo.commit("add a queue")
+    feature = repo.git("rev-parse", "HEAD")
+    repo.git("switch", "main")
+    repo.add("frontend", "language", "typescript")
+    repo.commit("advance main")
+
+    def snapshot():
+        refs = repo.git("show-ref")
+        trees = repo.git("worktree", "list", "--porcelain")
+        files = {
+            p: (p.stat().st_mtime_ns, p.read_bytes()) for p in repo.path.rglob("*") if p.is_file()
+        }
+        return refs, trees, files
+
+    async def check(session, init):
+        tools = (await session.list_tools()).tools
+        assert {t.name for t in tools} == {"recall", "search", "explain_fact", "query", "review"}
+        assert "read-only" in init.instructions.lower()
+        unknown = await session.call_tool("recall", {"entity": "missing"})
+        invalid = await session.call_tool("query", {"cypher": "CREATE (:Entity)"})
+        assert invalid.isError
+        guidance = [init.instructions, unknown.content[0].text, invalid.content[0].text]
+        guidance.extend(t.description for t in tools)
+        for name in ["propose_fact", "retract_fact"]:
+            assert all(name not in text for text in guidance)
+            rejected = await session.call_tool(name, {})
+            assert rejected.isError and "unknown tool" in rejected.content[0].text.lower()
+
+        async def call(name, **args):
+            result = await session.call_tool(name, args)
+            assert not result.isError, result.content
+            return json.loads(result.content[0].text)
+
+        assert not (await call("recall", entity="ledger"))["known"]
+        assert (await call("recall", entity="ledger", ref=feature))["known"]
+        assert (await call("explain_fact", fact=DB))["known"]
+        assert (await call("query", cypher="MATCH (f:Fact) RETURN f"))["row_count"] > 0
+        assert (await call("search", text="kafka", ref=feature))["snapshot"]["commit"] == feature
+        assert (await call("review", head=feature))["head"] == feature
+
+    before = snapshot()
+    modes = {p: p.stat().st_mode for p in [repo.path, *repo.path.rglob("*")]}
+    try:
+        for path, mode in modes.items():
+            path.chmod(mode & ~0o222)
+        Agent(repo, read_only=True).session(check)
+        assert snapshot() == before
+    finally:
+        for path, mode in modes.items():
+            path.chmod(mode)
+
+
+def test_read_only_mcp_honors_default_read_ref(repo):
+    repo.branch("agent/new")
+    repo.add("ledger", "queue", "kafka")
+    repo.commit("new queue")
+    agent = Agent(repo, read_ref="main", read_only=True)
+    result = agent.ok("recall", entity="ledger")
+    assert not result["known"]
+    assert result["snapshot"]["commit"] == repo.git("rev-parse", "main")
+    assert agent.ok("recall", entity="ledger", ref="HEAD")["known"]
