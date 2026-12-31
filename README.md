@@ -8,10 +8,10 @@ Review agent memory as pull requests and require evidence before accepting chang
 [![CI](https://github.com/himanshu748/memory-pr/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshu748/memory-pr/actions/workflows/ci.yml)
 [Contribute](CONTRIBUTING.md) · [Good first issues](https://github.com/himanshu748/memory-pr/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [Action setup](docs/action-setup.md) · [CLI guide](docs/usage.md)
 
-Install the published CLI with `pip install mempr`. For changes under development, [install from a checkout](#reproduce-from-a-checkout).
+Install the published CLI with `pip install mempr`, then [review a first change in your own local Git repository](docs/first-review.md). The published 0.1.3 release supports the terminal demo and core review; newer development commands such as `serve`, `explain` and `check --summary` require [installing from a checkout](#reproduce-from-a-checkout).
 
 [Try the merge challenge](https://memory-pr.vercel.app/#walkthrough) ·
-[Judge guide](JUDGES.md) · [Proof and limits](PROOF.md)
+[Detailed walkthrough](JUDGES.md) · [Proof and limits](PROOF.md)
 
 ## Self-host the memory explorer
 
@@ -32,7 +32,7 @@ For a single trusted operator on loopback. [Setup, API and verification](docs/se
 No account, API key, model or Docker. Pick one path:
 
 - **Browser (0 installs):** open the [merge challenge](https://memory-pr.vercel.app/#walkthrough) and click **Check Git merge**, **Check the graph**, **Replay the repair**. Relate runs in the page (WebAssembly).
-- **Terminal (Python 3.10+ and git, about a minute):**
+- **Terminal (Python 3.10+ and Git 2.38+, about a minute):**
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate
@@ -40,7 +40,7 @@ pip install mempr
 mempr demo                 # git: "merge is clean"; graph review: blocked
 ```
 
-Expected: `git: merge is clean`, then `This merge would silently drop 3 links, 3 properties` and the Cypher of the rule that fired. From a clone, `mempr search postgres` returns the restore drill **2 hops** away along `DERIVED_FROM`, and `mempr query "MATCH (f:Fact)-[:ABOUT]->(e:Entity) RETURN e.name, f.predicate, f.value LIMIT 3"` reads the persistent [`memory/`](memory) store (Relate directory mode). More in the [judge guide](JUDGES.md).
+Expected: `git: merge is clean`, then `Memory review: blocked`, with a report of the links and properties the merge would lose. From a clone, `mempr search postgres` returns the restore drill **2 hops** away along `DERIVED_FROM`, and `mempr query "MATCH (f:Fact)-[:ABOUT]->(e:Entity) RETURN e.name, f.predicate, f.value LIMIT 3"` reads the persistent [`memory/`](memory) store (Relate directory mode). More in the [detailed walkthrough](JUDGES.md).
 
 ## One edge changes the result
 
@@ -86,7 +86,7 @@ flowchart LR
   Fact -->|DERIVED_FROM| Fact
 ```
 
-- **Persistent store judges can inspect:** the [`memory/`](memory) folder in this repository, one Markdown note per node. Print rows from that store:
+- **Persistent store you can inspect:** the [`memory/`](memory) folder in this repository, one Markdown note per node. Print rows from that store:
 
 ```bash
 mempr query "MATCH (f:Fact)-[:ABOUT]->(e:Entity) RETURN e.name, f.predicate, f.value LIMIT 3"
@@ -115,7 +115,7 @@ Search uses Cypher `CONTAINS` plus graph traversal, not a full-text index or vec
 
 ## Setup and run
 
-For the commands below, use Bash, Git, and Python 3.10+ with `venv` and `pip`. Node.js 22+ is needed only for the JavaScript tests.
+For the commands below, use Bash, Git 2.38+, and Python 3.10+ with `venv` and `pip`. Node.js 22+ is needed only for the JavaScript tests.
 
 ### Try the published CLI without cloning
 
@@ -224,7 +224,7 @@ Git reports no merge conflicts for [demo PR #60](https://github.com/himanshu748/
 [Live page](https://memory-pr.vercel.app/) ·
 [Demo video](https://youtu.be/z1qjJQhkVJ0) ·
 [Devpost](https://devpost.com/software/memory-pr-pull-requests-for-agent-memory) ·
-Built by [Himanshu Kumar](https://devpost.com/himanshu748) for the [Relate by Neo4j hackathon](https://relate.devpost.com/)
+Maintained by [Himanshu Kumar](https://github.com/himanshu748)
 
 ## Evidence
 
@@ -254,7 +254,7 @@ Built by [Himanshu Kumar](https://devpost.com/himanshu748) for the [Relate by Ne
 - [Check report JSON Schema](docs/check-report-schema.md): contract, forward-compatibility rules and local validation for `mempr check --json FILE`
 - [Try it / backend](docs/usage.md): the browser playground, real repositories, the API and how a page draft becomes a real GitHub PR
 - [Set up the GitHub Action](docs/action-setup.md) and require the memory review before merging
-- [Use it from an agent](docs/agents.md): `mempr setup`, the MCP tools, the skill and the composite Action for your own repo, plus the judge's scorecard map
+- [Use it from an agent](docs/agents.md): `mempr setup`, the MCP tools, the skill and the composite Action for your own repo, plus the evidence map
 - [Benchmarks](docs/benchmarks.md) · [Evidence log](docs/EVIDENCE.md) · [Video script](docs/VIDEO.md)
 
 ## Optional: Neon Postgres review audit log
@@ -286,7 +286,7 @@ git either way; Neon only records what the hosted review endpoints decided.
 
 ## Disclosures
 
-- Built entirely during the contest (started Nov 20, 2026); no code reused from earlier projects.
+- Original project was built during the [Relate by Neo4j hackathon](https://relate.devpost.com/) (started Nov 20, 2026); no code reused from earlier projects. The original showcase and measured evidence remain available above.
 - Built with AI assistance (Devin and OpenAI Codex). Separate Devin build sessions contributed the [MCP server](https://github.com/himanshu748/memory-pr/pull/4) and the [browser graph view](https://github.com/himanshu748/memory-pr/pull/5). The evidence includes recorded Devin and Codex agent runs. Third-party libraries and tools include Relate (`relate-db`, `@relate/relate-wasm`), PyYAML, the MCP Python SDK, Cytoscape.js, the Geist and Geist Mono fonts, pytest and ruff.
 - The sample project is fictional. The scripted demo agents run without a model. The real-repository scan reads public files on request and stores nothing. The backend sets no cookies, has no accounts and keeps no state between requests, unless the optional Neon review audit log described above is configured.
 - License: [MIT](LICENSE).

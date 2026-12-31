@@ -6,14 +6,34 @@ It reports the graph changes and fails if the merge would damage the graph.
 
 ## 1. Commit a memory vault
 
-Keep the Relate Markdown notes under `memory/`. To start a vault, run a command
-like this from your repository after [installing the CLI](usage.md#run-it-locally).
-Use the actual value, author, and committed source from your project.
+Keep the Relate Markdown notes under `memory/`. First, add the following lines to
+your existing root `.gitignore` (do not replace the rest of that file). Relate
+creates local engine state, lock files, and regenerated views beside the notes;
+only the actual graph notes belong in Git.
+
+```gitignore
+/memory/**/.relate/
+/memory/**/.relate.lock
+/memory/**/.relate.writer
+/memory/**/.cypherlite.*
+/memory/**/index.md
+/memory/log.md
+```
+
+Adjust the `/memory/` prefix if you use a different vault path. If generated
+files are already tracked, ignoring them does not untrack them. Inspect the staged
+files before committing; do not delete real notes or existing history.
+
+To start a vault, run a command like this from your repository after
+[installing the CLI](usage.md#run-it-locally). Use the actual value, author, and
+committed source from your project. The [local first-review tutorial](first-review.md)
+provides a disposable repository to practice the full sequence before enabling CI.
 
 ```bash
 mempr add-fact --entity payments-api --predicate database --value mongodb-8 \
   --agent maintainer --source 'https://github.com/OWNER/REPO/blob/COMMIT/path/to/source'
-git add memory/
+git add .gitignore memory/
+git diff --cached --name-only
 git commit -m 'Seed agent memory'
 ```
 

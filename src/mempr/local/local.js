@@ -38,8 +38,7 @@ function openDraft(n) {
   form.elements.entity.value =
     n?.label === 'Entity' ? n.props.name : nodes.get(about?.target)?.props.name || '';
   form.elements.predicate.value = n?.props.predicate || '';
-  $('verdict').textContent = $('findings').textContent = '';
-  $('verdict').className = '';
+  clearPreview();
   $('draft').showModal();
 }
 async function inspect(id) {
@@ -119,7 +118,11 @@ $('term').oninput = () => {
 };
 $('new').onclick = () => openDraft(selected);
 $('close').onclick = () => $('draft').close();
+const download = $('download-patch');
 function clearPreview() {
+  $('patch-panel').hidden = true;
+  $('patch-status').textContent = '';
+  download.onclick = null;
   preview++;
   $('submit').disabled = false;
   $('verdict').textContent = $('findings').textContent = '';
@@ -128,24 +131,61 @@ function clearPreview() {
 $('draft').onclose = $('review').oninput = clearPreview;
 $('review').onsubmit = async (event) => {
   event.preventDefault();
-  const token = ++preview;
+  clearPreview();
+  const token = preview;
   const draft = Object.fromEntries(new FormData(event.target));
+  draft.supersedes = draft.supersedes.split(',').map((id) => id.trim()).filter(Boolean);
+  const request = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'If-Match': revision },
+    body: JSON.stringify({ draft }),
+  };
   $('submit').disabled = true;
   $('findings').textContent = '';
   $('verdict').textContent = 'Checking…';
   try {
-    const data = await api('review', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'If-Match': revision,
-      },
-      body: JSON.stringify({ draft }),
-    });
+    const data = await api('review', request);
     if (token !== preview) return;
     $('verdict').className = data.blocked ? 'blocked' : '';
-    $('verdict').textContent = data.blocked ? 'Blocked · ' + data.problems + ' problems' : 'Passed';
+    $('verdict').textContent = data.blocked
+      ? `Blocked · ${data.problems} ${data.problems === 1 ? 'problem' : 'problems'}`
+      : 'Passed';
     $('findings').textContent = data.comment;
+    const label = data.blocked ? 'blocked' : 'passed';
+    const filename = `memory-${label}-${revision.slice(0, 12)}.patch`;
+    $('patch-meta').textContent = 'Base ' + revision;
+    download.textContent = data.blocked ? 'Download blocked patch' : 'Download Git patch';
+    download.classList.toggle('blocked', data.blocked);
+    download.disabled = false;
+    $('patch-steps').textContent = [
+      `git apply --stat ${filename}`,
+      `git switch -c memory/proposal ${revision}`,
+      `git apply --check --index ${filename}`,
+      `git apply --index ${filename}`,
+      'git commit -m "Review memory proposal"',
+      `mempr --vault '${data.vault.replaceAll("'", "'\\''")}' check --base ${revision}`,
+    ].join('\n');
+    $('patch-panel').hidden = false;
+    download.onclick = async () => {
+      download.disabled = true;
+      $('patch-status').textContent = 'Generating patch…';
+      try {
+        const result = await api('patch', request);
+        if (preview !== token) return;
+        if (result.blocked !== data.blocked || result.problems !== data.problems) {
+          throw Error('Verdict changed. Review the draft again.');
+        }
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([result.patch], { type: 'text/x-patch' }));
+        link.download = filename;
+        link.click();
+        URL.revokeObjectURL(link.href);
+        $('patch-status').textContent = 'Downloaded ' + filename;
+        download.disabled = false;
+      } catch (e) {
+        if (preview === token) $('patch-status').textContent = 'Patch unavailable. ' + e.message;
+      }
+    };
   } catch (e) {
     if (token === preview) $('verdict').textContent = 'Review unavailable. ' + e.message;
   } finally {
