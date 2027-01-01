@@ -1,11 +1,10 @@
-"""Optional review audit log in Neon Postgres, for the hosted backend only.
+"""Optional review history for the hosted API and the local server.
 
-Off unless `NEON_DATABASE_URL` (or `DATABASE_URL`) is set. With neither set, nothing here
-opens a connection and every endpoint answers exactly as before. With one set, each hosted
-review is recorded as one row in `review_logs` through Neon's HTTP SQL endpoint
-(`https://<database host>/sql`), using only the standard library, so no database driver
-is added to the install. Logging is best effort: any database error, timeout or bad URL is
-swallowed, and the review response is unchanged.
+The local server opts in separately via MEMPR_REVIEW_POSTGRES_URL. It uses the
+optional psycopg driver and a pre-initialized table, never the hosted transport.
+
+The hosted API uses Neon HTTP SQL when NEON_DATABASE_URL or DATABASE_URL is set.
+Both logs are best effort. A connection or database error must not change a verdict.
 
 A row holds the endpoint, the verdict, counts and rule ids. It never holds the draft, the
 request body, an IP address or the connection string.
@@ -15,13 +14,15 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import urllib.request
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future
 from typing import Any
 from urllib.parse import urlsplit
 
 ENV_VARS = ("NEON_DATABASE_URL", "DATABASE_URL")
-TIMEOUT = 3.0  # seconds per HTTP call to Neon
+TIMEOUT = 3.0  # seconds per database request
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
 
@@ -130,6 +131,19 @@ def event(
     }
 
 
+def _params(entry: Mapping[str, Any]) -> list[Any]:
+    return [
+        entry["endpoint"],
+        entry["event_type"],
+        entry["verdict"],
+        entry["blocked"],
+        entry["blocked_count"],
+        entry["warning_count"],
+        json.dumps(entry["rules"]),
+        json.dumps(entry["metadata"], ensure_ascii=False),
+    ]
+
+
 def record(
     entry: Mapping[str, Any],
     env: Mapping[str, str] | None = None,
@@ -141,21 +155,7 @@ def record(
         return False
     try:
         ensure_table(connection, transport)
-        query(
-            connection,
-            INSERT,
-            [
-                entry["endpoint"],
-                entry["event_type"],
-                entry["verdict"],
-                entry["blocked"],
-                entry["blocked_count"],
-                entry["warning_count"],
-                json.dumps(entry["rules"]),
-                json.dumps(entry["metadata"], ensure_ascii=False),
-            ],
-            transport,
-        )
+        query(connection, INSERT, _params(entry), transport)
         return True
     except Exception:  # fail open: the log must never break a review
         return False
@@ -209,6 +209,10 @@ def recent(
         rows = query(connection, SELECT_RECENT, [_limit(limit)], transport)
     except Exception:
         return {"configured": True, "reviews": [], "error": "the review log could not be read"}
+    return _reviews(rows)
+
+
+def _reviews(rows: list[dict[str, Any]]) -> dict[str, Any]:
     reviews = []
     for row in rows:
         meta = row.get("metadata")
@@ -232,3 +236,68 @@ def recent(
             }
         )
     return {"configured": True, "reviews": reviews}
+
+
+def _postgres(connection: str, sql: str, params: list[Any]) -> list[dict[str, Any]]:
+    """Use the same $1 placeholders as Neon, without sharing a transport."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(
+        connection,
+        connect_timeout=int(TIMEOUT),
+        options=f"-c statement_timeout={int(TIMEOUT * 1000)}",
+        cursor_factory=psycopg.RawCursor,
+        row_factory=dict_row,
+    ) as db:
+        cursor = db.execute(sql, params)
+        return cursor.fetchall() if cursor.description else []
+
+
+# A socket can stop responding after a successful connection. Bound both the
+# caller's wait and the number of outstanding operations, with no retry queue.
+_local_slots = threading.BoundedSemaphore(4)
+
+
+def _local_query(connection: str, sql: str, params: list[Any]) -> list[dict[str, Any]]:
+    if not _local_slots.acquire(blocking=False):
+        raise TimeoutError
+    result: Future[list[dict[str, Any]]] = Future()
+
+    def run() -> None:
+        try:
+            result.set_result(_postgres(connection, sql, params))
+        except Exception as exc:
+            result.set_exception(exc)
+        finally:
+            _local_slots.release()
+
+    try:
+        threading.Thread(target=run, daemon=True).start()
+    except Exception:
+        _local_slots.release()
+        raise
+    return result.result(timeout=TIMEOUT)
+
+
+def record_local(connection: str, result: Mapping[str, Any], merged_drafts: int) -> None:
+    """Record a completed preview without passing its draft or findings to PostgreSQL."""
+    try:
+        entry = event("/api/review", "review", result, {"merged_drafts": merged_drafts})
+        _local_query(connection, INSERT, _params(entry))
+    except Exception:
+        # Keep the verdict available even if the driver, schema or server is missing.
+        pass
+
+
+def recent_local(connection: str, limit: Any = DEFAULT_LIMIT) -> dict[str, Any]:
+    try:
+        rows = _local_query(connection, SELECT_RECENT, [_limit(limit)])
+        for row in rows:
+            row["created_at"] = row["created_at"].isoformat()
+            metadata = row.get("metadata")
+            count = metadata.get("merged_drafts") if isinstance(metadata, dict) else None
+            row["metadata"] = {"merged_drafts": count} if type(count) is int and count >= 0 else {}
+        return _reviews(rows)
+    except Exception:
+        return {"configured": True, "reviews": [], "error": "the review log could not be read"}

@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from mempr import gitutil
+from mempr import gitutil, review_log
 from mempr.cli import main
 from mempr.rules import RuleConfigError
 from mempr.serve import make_server, snapshot
@@ -381,3 +381,88 @@ def test_serve_cli_reloads_on_sighup(repo, tmp_path):
         finally:
             proc.terminate()
             proc.wait(timeout=20)
+
+
+@pytest.fixture
+def hosted_settings(monkeypatch):
+    monkeypatch.setenv("NEON_DATABASE_URL", "postgresql://hosted/unused")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://hosted/unused")
+
+
+@pytest.fixture
+def local_history(hosted_settings, monkeypatch):
+    monkeypatch.setenv("MEMPR_REVIEW_POSTGRES_URL", "postgresql://local/only")
+
+
+@pytest.mark.usefixtures("hosted_settings")
+def test_local_review_ignores_hosted_settings(request_local):
+    draft = dict(
+        entity="payments-api", predicate="queue", agent="dev", source="guide.md", value="a"
+    )
+    assert request_local("/api/review", json.dumps({"draft": draft}))[0] == 200
+    assert request_local("/api/reviews")[0] == 404
+
+
+@pytest.mark.usefixtures("local_history")
+def test_local_review_with_unavailable_history(request_local, monkeypatch):
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    draft = dict(
+        entity="payments-api", predicate="database", agent="dev", source="a", value="mysql"
+    )
+    status, result = request_local("/api/review", json.dumps({"draft": draft}))
+    assert status == 200 and result["blocked"]
+    assert request_local("/api/reviews", Origin="https://other.invalid")[0] == 403
+    assert request_local("/api/reviews") == (
+        200,
+        {"configured": True, "reviews": [], "error": "the review log could not be read"},
+    )
+
+
+@pytest.mark.usefixtures("local_history")
+def test_local_history_records_only_completed_reviews(request_local, monkeypatch):
+    calls = []
+
+    def query(url, sql, params):
+        calls.append((url, sql, params))
+        return []
+
+    monkeypatch.setattr(review_log, "_postgres", query)
+    assert request_local("/api/review", "{}")[0] == 422
+    assert calls == []
+    draft = dict(
+        entity="payments-api", predicate="database", agent="dev", source="a", value="mysql"
+    )
+    status, result = request_local("/api/review", json.dumps({"draft": draft}))
+    assert status == 200 and result["blocked"]
+    assert request_local("/api/reviews?limit=999") == (200, {"configured": True, "reviews": []})
+    write, read = calls
+    assert write[:2] == ("postgresql://local/only", review_log.INSERT)
+    assert write[2][:6] == ["/api/review", "review", "blocked", True, result["problems"], 0]
+    assert json.loads(write[2][6]) == result["rules"]
+    assert json.loads(write[2][7]) == {"merged_drafts": 0}
+    assert read == ("postgresql://local/only", review_log.SELECT_RECENT, [100])
+
+
+@pytest.mark.usefixtures("local_history")
+def test_stalled_database_does_not_hold_the_verdict(request_local, monkeypatch):
+    waiting = threading.Event()
+    finished = threading.Event()
+    release = threading.Event()
+
+    def stalled(*args):
+        waiting.set()
+        release.wait(timeout=4)
+        finished.set()
+        raise TimeoutError
+
+    monkeypatch.setattr(review_log, "_postgres", stalled)
+    monkeypatch.setattr(review_log, "TIMEOUT", 0.1)
+    draft = dict(
+        entity="payments-api", predicate="database", agent="dev", source="a", value="mysql"
+    )
+    try:
+        status, result = request_local("/api/review", json.dumps({"draft": draft}))
+        assert status == 200 and result["blocked"]
+        assert waiting.is_set() and not finished.is_set()
+    finally:
+        release.set()

@@ -13,6 +13,7 @@ def offline_audit_log(monkeypatch):
     """Tests must opt into logging with a fake transport, even on configured hosts."""
     monkeypatch.delenv("NEON_DATABASE_URL", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("MEMPR_REVIEW_POSTGRES_URL", raising=False)
     attempted = []
 
     def deny_transport(*args, **kwargs):

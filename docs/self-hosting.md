@@ -92,6 +92,63 @@ downloaded file persists. Treat it as private vault content.
 
 **Trust boundary.** Anyone who can connect can read the vault. There is no login or TLS. Use a private machine and a trusted repository, including trusted Cypher rules. Keep the host port on loopback. The wildcard bind is for the container only. Do not expose the server on a shared network or use it to execute untrusted rules. The local service does not enable remote scans, GitHub dispatch, arbitrary queries or external audit logging.
 
+## Optional PostgreSQL history
+
+By default `mempr serve` never opens a database connection and `GET /api/reviews`
+returns 404, even if `DATABASE_URL` or `NEON_DATABASE_URL` is set. To keep local
+history, use a dedicated database for this vault. From the checkout, with a local
+PostgreSQL server and permission to create a database, start a fresh shell
+and select its local Unix socket directory (often `/tmp` on macOS or
+`/var/run/postgresql` on Linux). Keep these settings for the backup commands too:
+
+```sh
+unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGPORT PGUSER PGDATABASE
+export PGHOST=/var/run/postgresql  # set to your local socket directory
+python -m pip install '.[postgres]'
+createdb mempr_history
+psql -X -v ON_ERROR_STOP=1 -d mempr_history -f sql/review_logs.sql
+MEMPR_REVIEW_POSTGRES_URL=postgresql:///mempr_history mempr serve
+```
+
+The setting selects the native driver only. Keep any password out of shell history
+and version control. Use the same database user for setup and the example above,
+or give the runtime role SELECT and INSERT on `review_logs` and USAGE on its id
+sequence. Initialize the schema before starting the server. For upgrades, stop
+the server, back up the database, install the new checkout with the extra and
+reapply the SQL file. It creates missing tables and indexes without replacing
+rows. It does not alter an incompatible existing table.
+
+Each successful `POST /api/review` logs a verdict (including blocked previews),
+counts, rule IDs and the number of earlier merged drafts. Draft text, messages,
+paths and credentials stay out of the log. Patch downloads and rejected requests
+do not log rows. Anyone who can reach the local API can read this database's
+history across restarts and revisions. Use a different database for another vault.
+
+```sh
+curl -fsS 'http://127.0.0.1:8619/api/reviews?limit=5'
+```
+
+The default is 20 rows, clamped to 1–100, newest first with higher IDs first
+on ties. The API waits up to three seconds for the database. Reviews still return a
+verdict if the driver, schema or database is unavailable. At most four database
+operations can be in flight. A busy log skips new writes without retrying.
+A timed-out write may still complete. A failed read returns an empty list and a
+generic error.
+
+Back up with the service stopped and restore to a fresh local database:
+
+```sh
+pg_dump -Fc -d mempr_history -f history.dump
+createdb mempr_restored
+pg_restore --exit-on-error --no-owner -d mempr_restored history.dump
+MEMPR_REVIEW_POSTGRES_URL=postgresql:///mempr_restored mempr serve
+```
+
+To test without touching either database, install `'.[dev,postgres]'` and run
+`MEMPR_TEST_POSTGRES=1 pytest -q tests/test_postgres_log.py` as a non-root user
+on Unix with `initdb` and `pg_ctl` on PATH. The test starts its own temporary
+cluster on a private socket, restarts it and checks the saved rows.
+
 ## Verify a deployment
 
 Run the following from the project root in a disposable environment. The smoke script uses the `mempr` executable on PATH and creates an unrelated temporary Git repository. It compares CLI and HTTP verdicts and checks that restarting sees the next commit.

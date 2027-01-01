@@ -1,6 +1,6 @@
--- Optional review audit log for the hosted memory-pr backend (Neon Postgres).
--- The backend creates this table itself on first use (CREATE TABLE IF NOT EXISTS),
--- so running this file by hand is optional. Safe to run more than once.
+-- Optional review history. Run this before opting in with mempr serve.
+-- The hosted Neon API also creates the table on first use.
+-- Safe to reapply. Existing rows and table definitions are left intact.
 
 CREATE TABLE IF NOT EXISTS review_logs (
   id BIGSERIAL PRIMARY KEY,
