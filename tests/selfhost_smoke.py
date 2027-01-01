@@ -35,6 +35,7 @@ def running(repo, compose):
     env = dict(
         os.environ, MEMPR_REPO=str(repo), MEMPR_VAULT="notes", MEMPR_PORT="0", MEMPR_REF="HEAD"
     )
+    env.pop("MEMPR_REVIEW_POSTGRES_URL", None)
     docker = [
         "docker",
         "compose",
@@ -52,7 +53,9 @@ def running(repo, compose):
         else:
             log = repo.parent / "service.log"
             with log.open("w") as output:
-                proc = subprocess.Popen([*CLI, "serve", "--port", "0"], cwd=repo, stdout=output)
+                proc = subprocess.Popen(
+                    [*CLI, "serve", "--port", "0"], cwd=repo, stdout=output, env=env
+                )
                 for _ in range(200):
                     if proc.poll() is not None:
                         raise RuntimeError("server exited during startup")

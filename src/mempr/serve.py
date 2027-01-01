@@ -17,7 +17,7 @@ from importlib import metadata, resources
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import agentapi, gitutil, playground
+from . import agentapi, gitutil, playground, review_log
 from .check import review_vaults
 from .export import graph_dict
 from .rules import Rule, load_rules
@@ -225,6 +225,8 @@ def make_server(state: Snapshot | SnapshotManager, host: str, port: int) -> Thre
     # Relate's Markdown context temporarily sets a process-wide environment variable.
     manager = state if isinstance(state, SnapshotManager) else SnapshotManager(nullcontext(state))
     engine = manager.engine
+    # Only this dedicated setting opts the local server in. Never inherit a hosted URL.
+    history_url = os.environ.get("MEMPR_REVIEW_POSTGRES_URL", "").strip()
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
@@ -275,6 +277,8 @@ def make_server(state: Snapshot | SnapshotManager, host: str, port: int) -> Thre
                         result = _patch(state, body)
                     else:
                         result = playground.review_request(body, state.directory, state.rules)
+                if path == "/api/review" and history_url:
+                    review_log.record_local(history_url, result, len(body.get("merged", [])))
                 return self.respond(200, {**result, **info})
             if path in ASSETS:
                 name, mime = ASSETS[path]
@@ -300,6 +304,9 @@ def make_server(state: Snapshot | SnapshotManager, host: str, port: int) -> Thre
             if path == "/api/graph":
                 return self.respond(200, {**state.graph, **info})
             params = parse_qs(url.query)
+            if path == "/api/reviews" and history_url:
+                limit = params.get("limit", [review_log.DEFAULT_LIMIT])[0]
+                return self.respond(200, review_log.recent_local(history_url, limit))
             with engine:
                 if path == "/api/recall":
                     result = agentapi.recall_entity(

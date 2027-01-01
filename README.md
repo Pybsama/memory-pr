@@ -275,6 +275,9 @@ The hosted backend is stateless by default. It can optionally keep an audit log 
 review verdicts in [Neon](https://neon.com) Postgres. The memory itself stays Markdown in
 git either way; Neon only records what the hosted review endpoints decided.
 
+For `mempr serve`, see [local PostgreSQL history](docs/self-hosting.md#optional-postgresql-history).
+The local server ignores the hosted settings below.
+
 - **Off by default.** Nothing is stored unless `NEON_DATABASE_URL` (preferred) or
   `DATABASE_URL` is set in the deployment's environment. Without one, no database call is
   made and every endpoint answers as before.

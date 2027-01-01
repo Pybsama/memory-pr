@@ -295,3 +295,21 @@ def test_schema_file_matches_the_auto_created_table():
     for line in review_log.CREATE_TABLE.splitlines():
         if line.strip():
             assert line.strip() in schema
+
+
+def test_local_history_does_not_forward_unknown_metadata(monkeypatch):
+    from datetime import datetime, timezone
+
+    def read(*args):
+        return [
+            {"created_at": datetime.now(timezone.utc), "metadata": metadata}
+            for metadata in [
+                {"merged_drafts": 2, "draft": "private"},
+                {"merged_drafts": "private"},
+                None,
+            ]
+        ]
+
+    monkeypatch.setattr(review_log, "_postgres", read)
+    rows = review_log.recent_local("postgresql://local/only")["reviews"]
+    assert [row["metadata"] for row in rows] == [{"merged_drafts": 2}, {}, {}]
