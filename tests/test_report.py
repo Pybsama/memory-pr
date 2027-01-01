@@ -31,6 +31,53 @@ class ReportFormattingTests(unittest.TestCase):
             "`svc`.expr = ```a``b```",
         )
 
+    def test_conflict_paths_stay_on_one_line_in_markdown_only(self) -> None:
+        path = "memory/team`s\nnotes.md"
+        review = Review(base="a", head="b", merge_base="c", git_conflicts=[path])
+        self.assertIn("- ``memory/team`s\\nnotes.md``", render(review).splitlines())
+        self.assertEqual(review.to_dict()["git_conflicts"], [path])
+
+    def test_conflict_paths_keep_backslashes_and_line_endings_distinct(self) -> None:
+        paths = ["memory/a\nb.txt", "memory/a\r\nb.txt", r"memory/a\nb.txt"]
+        review = Review(base="a", head="b", merge_base="c", git_conflicts=paths)
+        lines = render(review).splitlines()
+        for name in (r"a\nb.txt", r"a\r\nb.txt", r"a\\nb.txt"):
+            self.assertIn(f"- `memory/{name}`", lines)
+        self.assertEqual(review.to_dict()["git_conflicts"], paths)
+
+    def test_conflict_paths_preserve_whitespace_around_backticks(self) -> None:
+        paths = ["a`", " a` ", "a b", "a  b", "a\tb", r"a\tb", r"a\x20b"]
+        review = Review(base="a", head="b", merge_base="c", git_conflicts=paths)
+        lines = render(review).splitlines()
+        for label in (
+            r"`` a` ``",
+            r"``\x20a`\x20``",
+            r"`a b`",
+            r"`a \x20b`",
+            r"`a\tb`",
+            r"`a\\tb`",
+            r"`a\\x20b`",
+        ):
+            self.assertIn(f"- {label}", lines)
+        self.assertEqual(review.to_dict()["git_conflicts"], paths)
+
+    def test_conflict_paths_escape_control_characters_only_in_markdown(self) -> None:
+        path = "memory/库存 👩‍💻\v\f\x1c\x7f\x85\u2028\u2029.txt"
+        review = Review(base="a", head="b", merge_base="c", git_conflicts=[path])
+        self.assertIn(
+            r"- `memory/库存 👩‍💻\x0b\x0c\x1c\x7f\x85\u2028\u2029.txt`",
+            render(review).splitlines(),
+        )
+        self.assertEqual(review.to_dict()["git_conflicts"], [path])
+
+    def test_conflict_paths_fit_gfm_code_span_delimiters(self) -> None:
+        paths = ["memory/" + "`" * 80, "memory/" + r"\x60" * 80]
+        review = Review(base="a", head="b", merge_base="c", git_conflicts=paths)
+        lines = render(review).splitlines()
+        for run in (r"\x60" * 80, r"\\x60" * 80):
+            self.assertIn(f"- `memory/{run}`", lines)
+        self.assertEqual(review.to_dict()["git_conflicts"], paths)
+
     def test_multiline_unicode_and_long_values_stay_single_bullet(self) -> None:
         raw = "line1 🌍\n- fake bullet\r\nline3 café"
         triple = ("prop", "svc", "desc", json.dumps(raw))

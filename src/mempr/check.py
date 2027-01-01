@@ -217,11 +217,9 @@ def review(
         if read_only:
             # merge-tree --write-tree creates objects even without a checkout.
             env = gitutil.review_objects(repo, root / "objects", base_sha, head_sha)
-        merge = gitutil.merge_tree(repo, base_sha, head_sha, env=env)
+        merge = gitutil.merge_tree(repo, base_sha, head_sha, env=env, vault=vault)
         if merge.tree is None:
             # Git already refuses this merge.
-            result.git_conflicts = [
-                c for c in merge.conflicts if c.startswith(vault + "/")
-            ] or list(merge.conflicts)
+            result.git_conflicts = list(merge.conflicts)
             return _judge(result, rules, ancestor, target, tip, None)
         return _judge(result, rules, ancestor, target, tip, graph_at(merge.tree, "merged", True))

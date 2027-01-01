@@ -23,6 +23,20 @@ def _inline_code(text: str) -> str:
     return f"{fence}{single_line}{fence}"
 
 
+def _conflict_path(path: str) -> str:
+    # Keep control characters on one line and literal backslashes distinguishable.
+    path = re.sub(
+        r"[\\\x00-\x1f\x7f-\x9f\u2028\u2029]",
+        lambda match: match[0].encode("unicode_escape").decode("ascii"),
+        path,
+    )
+    # Code spans can strip edge spaces, and HTML can collapse runs of spaces.
+    path = re.sub(r"^ | \Z|(?<= ) ", r"\\x20", path)
+    # cmark-gfm only recognizes code span delimiters of up to 80 backticks.
+    path = re.sub(r"`{80,}", lambda match: r"\x60" * len(match[0]), path)
+    return _inline_code(path)
+
+
 def fact(t: Triple) -> str:
     if t[0] == "node":
         return f"note `{t[1]}`"
@@ -81,7 +95,7 @@ def render(review: Review) -> str:
 
     if review.git_conflicts:
         problem("Git cannot merge these notes")
-        out += [f"- `{path}`" for path in review.git_conflicts]
+        out += [f"- {_conflict_path(path)}" for path in review.git_conflicts]
         out += ["", "Rebase the branch on the base branch and resolve the conflicts.", ""]
 
     for conflict in review.property_conflicts:

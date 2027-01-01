@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import io
+
 import pytest
 
 from mempr import gitutil
 from mempr.check import review, three_way
+from mempr.cli import main
 from mempr.memory import add_fact, retract
 from mempr.report import MARKER, render
 from mempr.rules import default_rules
@@ -192,6 +195,42 @@ def test_git_conflict_is_reported(repo):
     result = run(repo, "agent/a")
     assert result.git_conflicts == [f"memory/{note}.md"]
     assert result.blocked
+
+
+def test_git_conflicts_include_quoted_vault_paths(repo, monkeypatch):
+    repo.git("config", "core.quotePath", "true")
+    paths = ["memory/plain.md", "memory/库存.md"]
+    repo.branch("agent/a")
+    for branch in ("agent/a", "main"):
+        repo.git("checkout", "-q", branch)
+        for path in [*paths, "outside.txt"]:
+            (repo.path / path).write_text(branch + "\n", encoding="utf-8")
+        repo.commit(branch)
+    result = run(repo, "agent/a")
+    assert result.git_conflicts == paths
+    assert result.problem_count == 2
+    assert "- `memory/库存.md`" in render(result)
+
+    output = io.BytesIO()
+    stream = io.TextIOWrapper(output, encoding="ascii", write_through=True)
+    monkeypatch.setattr("sys.stdout", stream)
+    args = ["--repo", str(repo.path), "check", "--base", "main", "--head", "agent/a"]
+    assert main(args) == 1
+    assert rb"memory/\u5e93\u5b58.md" in output.getvalue()
+
+
+def test_git_conflicts_filter_bytes_before_displaying_non_utf8_paths():
+    paths = [rb"vault\xff/keep.txt", b"vault\xff/omit.txt"]
+    assert gitutil._conflict_paths(paths, r"vault\xff") == (r"vault\xff/keep.txt",)
+    # If nothing matches, keep reporting the conflicts that prevent the merge.
+    assert len(gitutil._conflict_paths(paths, "other")) == 2
+
+
+def test_git_conflicts_distinguish_a_byte_from_its_literal_escape():
+    paths = [rb"memory/note\xff.txt", b"memory/note\xff.txt"]
+    literal, raw = gitutil._conflict_paths(paths, "memory")
+    assert literal == r"memory/note\xff.txt"
+    assert raw == literal + " [non-UTF-8]"
 
 
 def test_three_way_keeps_removals_and_reports_only_unexpected_losses():

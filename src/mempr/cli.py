@@ -57,7 +57,12 @@ def cmd_check(args: argparse.Namespace) -> int:
     if args.out:
         Path(args.out).write_text(text, "utf-8")
     else:
-        sys.stdout.write(text)
+        try:
+            sys.stdout.write(text)
+        except UnicodeEncodeError:
+            # A redirected stream may not support every character in a Git path.
+            encoding = sys.stdout.encoding or "ascii"
+            sys.stdout.write(text.encode(encoding, "backslashreplace").decode(encoding))
     return 1 if result.blocked else 0
 
 

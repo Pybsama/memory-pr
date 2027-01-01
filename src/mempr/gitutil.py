@@ -80,24 +80,43 @@ def review_objects(repo: Path, directory: Path, base: str, head: str) -> dict[st
     return env
 
 
+def _conflict_paths(paths: list[bytes], vault: str | None) -> tuple[str, ...]:
+    if vault is not None:
+        # Escaping a non-UTF-8 byte can make a different directory look like the vault.
+        prefix = (vault + "/").encode("utf-8", "surrogateescape")
+        paths = [path for path in paths if path.startswith(prefix)] or paths
+    # Keep literal names unchanged if a byte and its escape would look identical.
+    used = set(paths)
+    labels = []
+    for path in paths:
+        name = path.decode("utf-8", "backslashreplace")
+        if name.encode() != path:
+            while name.encode() in used:
+                name += " [non-UTF-8]"
+            used.add(name.encode())
+        labels.append(name)
+    return tuple(labels)
+
+
 def merge_tree(
-    repo: Path, base: str, head: str, *, env: dict[str, str] | None = None
+    repo: Path,
+    base: str,
+    head: str,
+    *,
+    env: dict[str, str] | None = None,
+    vault: str | None = None,
 ) -> MergeResult:
     """Merge `head` into `base` the way git would, without touching the work tree."""
-    proc = git(repo, "merge-tree", "--write-tree", "--name-only", base, head, check=False, env=env)
-    lines = proc.stdout.splitlines()
+    # Read literal paths, including embedded newlines, before filtering by the vault prefix.
+    args = ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", base, head]
+    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=env)
+    tree, *paths = proc.stdout.rstrip(b"\0").split(b"\0")
     if proc.returncode == 0:
-        return MergeResult(tree=lines[0], conflicts=())
+        return MergeResult(tree=tree.decode("ascii"), conflicts=())
     if proc.returncode == 1:
-        conflicts = []
-        for line in lines[1:]:
-            if not line:
-                break
-            conflicts.append(line)
-        return MergeResult(tree=None, conflicts=tuple(conflicts))
-    raise GitError(
-        f"git merge-tree --write-tree failed (it needs git 2.38+): {proc.stderr.strip()}"
-    )
+        return MergeResult(tree=None, conflicts=_conflict_paths(paths, vault))
+    detail = proc.stderr.decode(errors="replace").strip()
+    raise GitError(f"git merge-tree --write-tree failed (it needs git 2.38+): {detail}")
 
 
 def has_directory(
